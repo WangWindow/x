@@ -8,8 +8,9 @@ publish = false
 description = "Pulp command-line archive application"
 
 [dependencies]
-clap = { workspace = true }
 pulp = { workspace = true }
+
+clap = { workspace = true }
 rpassword = { workspace = true }
 
 [lints]

@@ -8,11 +8,12 @@ publish = false
 description = "Pulp GPUI desktop application"
 
 [dependencies]
+pulp = { workspace = true }
+
 dark-light = { workspace = true }
 gpui = { workspace = true }
 gpui-component = { workspace = true }
 lucide-icons = { workspace = true }
-pulp = { workspace = true }
 serde = { workspace = true }
 serde_yaml = { workspace = true }
 thiserror = { workspace = true }
