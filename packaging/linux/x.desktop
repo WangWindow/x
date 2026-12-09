@@ -1,0 +1,22 @@
+[Desktop Entry]
+Type=Application
+Name=x
+GenericName=Archive Manager
+Comment=Open, create, and extract archives
+Exec=x %f
+TryExec=x
+Icon=x
+Terminal=false
+Categories=Utility;Archiving;
+Keywords=archive;zip;7z;rar;tar;compress;extract;
+MimeType=application/zip;application/x-7z-compressed;application/x-rar;application/vnd.rar;application/x-tar;application/gzip;application/x-bzip2;application/x-xz;application/zstd;application/x-cab;application/x-iso9660-image;application/x-deb;application/x-rpm;application/x-lzma;application/x-compress;application/x-cpio;application/x-wim;application/x-archive;
+StartupWMClass=x
+Actions=ExtractHere;ExtractSmart;
+
+[Desktop Action ExtractHere]
+Name=Extract to Current Folder
+Exec=x extract --here %f
+
+[Desktop Action ExtractSmart]
+Name=Extract Here (Smart)
+Exec=x extract --here --smart %f

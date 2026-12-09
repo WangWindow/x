@@ -26,14 +26,20 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
-      # Add one entry per future platform/target. Each entry produces one ZIP
-      # containing both the CLI and the GPUI desktop application.
+      # Add one entry per future platform/target. Each entry produces a ZIP,
+      # a Debian package, and an Arch Linux package for the same executable.
       matrix:
         include:
           - name: linux-x86_64
             os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
-            archive: pulp-linux-x86_64.zip
+            deb_arch: amd64
+            pacman_arch: x86_64
+          - name: linux-aarch64
+            os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            deb_arch: arm64
+            pacman_arch: aarch64
 
     steps:
       - name: Check out source and 7-Zip SDK
@@ -47,9 +53,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
             build-essential \
+            desktop-file-utils \
+            dpkg-dev \
+            jq \
+            libarchive-tools \
             libfontconfig1-dev \
             libfreetype6-dev \
-            libvulkan-dev \
             libwayland-dev \
             libx11-dev \
             libx11-xcb-dev \
@@ -61,7 +70,8 @@ jobs:
             libxkbcommon-dev \
             libxkbcommon-x11-dev \
             pkg-config \
-            zip
+            zip \
+            zstd
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -75,43 +85,84 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-${{ matrix.target }}-cargo-${{ hashFiles('Cargo.toml', 'crates/pulp/Cargo.toml', 'apps/pulp-cli/Cargo.toml', 'apps/pulp-ui/Cargo.toml') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-cargo-${{ hashFiles('Cargo.toml', 'crates/format7z/Cargo.toml', 'crates/x-archive/Cargo.toml', 'crates/x-app/Cargo.toml') }}
           restore-keys: |
-            ${{ runner.os }}-${{ matrix.target }}-cargo-
+            ${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-cargo-
 
-      - name: Build CLI and UI
-        run: cargo build --release --target "${{ matrix.target }}" -p pulp-cli -p pulp-ui
+      - name: Build x
+        run: cargo build --release --target "${{ matrix.target }}" -p x-app
 
-      - name: Package CLI and UI
+      - name: Build Linux packages
         env:
           TARGET: ${{ matrix.target }}
-          ARCHIVE: ${{ matrix.archive }}
+          DEB_ARCH: ${{ matrix.deb_arch }}
+          PACMAN_ARCH: ${{ matrix.pacman_arch }}
         run: |
           set -euo pipefail
 
-          package_dir="pulp-${TARGET}"
+          version=$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "x-app") | .version')
+          if [[ -z "${version}" || "${version}" == "null" ]]; then
+            echo "Could not read the x-app version" >&2
+            exit 1
+          fi
+
+          package_dir="x-${TARGET}"
           mkdir -p "dist/${package_dir}"
-          cp "target/${TARGET}/release/pulp-cli" "dist/${package_dir}/"
-          cp "target/${TARGET}/release/pulp-ui" "dist/${package_dir}/"
+          cp "target/${TARGET}/release/x" "dist/${package_dir}/"
           cp LICENSE "dist/${package_dir}/"
           cp THIRD_PARTY_NOTICES.md "dist/${package_dir}/"
-
-          license_dir="dist/${package_dir}/licenses/7zip"
-          mkdir -p "${license_dir}"
-          cp crates/pulp/native/sdk/DOC/License.txt "${license_dir}/"
-          cp crates/pulp/native/sdk/DOC/copying.txt "${license_dir}/"
-          cp crates/pulp/native/sdk/DOC/unRarLicense.txt "${license_dir}/"
-
+          mkdir -p "dist/${package_dir}/licenses/7zip"
+          cp crates/format7z/native/sdk/DOC/License.txt "dist/${package_dir}/licenses/7zip/"
+          cp crates/format7z/native/sdk/DOC/copying.txt "dist/${package_dir}/licenses/7zip/"
+          cp crates/format7z/native/sdk/DOC/unRarLicense.txt "dist/${package_dir}/licenses/7zip/"
           (
             cd dist
-            zip -9 -r "${ARCHIVE}" "${package_dir}"
+            zip -9 -r "x-${TARGET}.zip" "${package_dir}"
           )
 
-      - name: Upload platform package
+          packaging/linux/build-deb.sh \
+            "target/${TARGET}/release/x" "${version}" "${DEB_ARCH}" dist
+          packaging/linux/build-pacman.sh \
+            "target/${TARGET}/release/x" "${version}" "${PACMAN_ARCH}" dist
+
+      - name: Verify Linux packages
+        env:
+          DEB_ARCH: ${{ matrix.deb_arch }}
+          PACMAN_ARCH: ${{ matrix.pacman_arch }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+
+          deb=(dist/*.deb)
+          pacman=(dist/*.pkg.tar.zst)
+          zip=(dist/*.zip)
+          if (( ${#deb[@]} != 1 || ${#pacman[@]} != 1 || ${#zip[@]} != 1 )); then
+            echo "Expected exactly one ZIP, one DEB, and one pacman package" >&2
+            ls -l dist >&2
+            exit 1
+          fi
+
+          dpkg-deb --info "${deb[0]}"
+          dpkg-deb --contents "${deb[0]}" >/dev/null
+          bsdtar -tf "${pacman[0]}" | grep -Fx 'usr/bin/x'
+          bsdtar -xOf "${pacman[0]}" .PKGINFO | grep -Fx "arch = ${PACMAN_ARCH}"
+
+          tmp=$(mktemp -d)
+          trap 'rm -rf ${tmp}' EXIT
+          mkdir -p "${tmp}/deb" "${tmp}/pacman"
+          dpkg-deb -x "${deb[0]}" "${tmp}/deb"
+          bsdtar -xf "${pacman[0]}" -C "${tmp}/pacman"
+          desktop-file-validate "${tmp}/deb/usr/share/applications/x.desktop"
+          "${tmp}/deb/usr/bin/x" --version
+          "${tmp}/pacman/usr/bin/x" --version
+
+      - name: Upload platform packages
         uses: actions/upload-artifact@v4
         with:
-          name: pulp-${{ matrix.name }}
-          path: dist/${{ matrix.archive }}
+          name: x-${{ matrix.name }}
+          path: dist/*
           if-no-files-found: error
           retention-days: 7
 
@@ -123,14 +174,19 @@ jobs:
       contents: write
 
     steps:
+      - name: Check out source for version validation
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: Download platform packages
         uses: actions/download-artifact@v4
         with:
-          pattern: pulp-*
+          pattern: x-*
           path: dist
           merge-multiple: true
 
-      - name: Resolve release tag
+      - name: Resolve and validate the release tag
         id: release
         env:
           DISPATCH_TAG: ${{ inputs.tag }}
@@ -148,28 +204,43 @@ jobs:
             exit 1
           fi
 
+          version=$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "x-app") | .version')
+          if [[ "${tag}" != "v${version}" ]]; then
+            echo "Release tag ${tag} does not match x-app version ${version}" >&2
+            exit 1
+          fi
+
           echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
 
       - name: Verify release packages
         run: |
           set -euo pipefail
           shopt -s nullglob
-          archives=(dist/*.zip)
+          files=(dist/*.zip dist/*.deb dist/*.pkg.tar.zst)
 
-          if (( ${#archives[@]} == 0 )); then
-            echo "No ZIP packages were downloaded" >&2
+          if (( ${#files[@]} < 6 )); then
+            echo "Expected ZIP, DEB, and pacman packages for both architectures" >&2
+            ls -l dist >&2
             exit 1
           fi
 
-          printf 'Release package: %s\n' "${archives[@]}"
+          printf 'Release package: %s\n' "${files[@]}"
+          (
+            cd dist
+            sha256sum *.zip *.deb *.pkg.tar.zst > SHA256SUMS
+          )
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.release.outputs.tag }}
         run: |
-          gh release create "${TAG}" dist/*.zip \
+          set -euo pipefail
+          shopt -s nullglob
+          files=(dist/*.zip dist/*.deb dist/*.pkg.tar.zst dist/SHA256SUMS)
+          gh release create "${TAG}" "${files[@]}" \
             --repo "${GITHUB_REPOSITORY}" \
             --target "${GITHUB_SHA}" \
-            --title "Pulp ${TAG}" \
+            --title "x ${TAG}" \
             --generate-notes

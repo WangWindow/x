@@ -1,43 +1,55 @@
-# Pulp
+# x
 
-Pulp is a Linux archive manager with a command-line interface and a GPUI desktop application. Both applications use the same Rust archive library.
+x is a Bandizip-style archive manager for Linux. It ships as one executable:
+run `x` for the CPUI desktop interface, or use the same binary for terminal
+commands.
 
-![Pulp archive manager](assets/screenshot_1.png)
+![x archive manager](assets/screenshot_1.png)
 
-## Archive engine
+## Install
 
-Pulp embeds the official [7-Zip SDK](https://github.com/ip7z/7zip), specifically its [`Format7zF` bundle](https://github.com/ip7z/7zip/tree/main/CPP/7zip/Bundles/Format7zF).
+Release packages are available for x64 and arm64:
 
-`Format7zF` is a handler bundle rather than a new algorithm; Pulp delegates compression and decompression to the SDK's archive handlers and codecs, such as LZMA/LZMA2 where applicable.
+- Debian/Ubuntu: `x_<version>_amd64.deb`, `x_<version>_arm64.deb`
+- Arch Linux: `x-<version>-1-x86_64.pkg.tar.zst`,
+  `x-<version>-1-aarch64.pkg.tar.zst`
+- Portable: `x-<target>.zip`
 
-The Rust library uses this provider for format detection, listing, testing, extraction, and archive creation, including split-volume and password-protected archives.
-
-> [!NOTE]
->
-> The native build currently targets Linux only.
-
-## Build
-
-The 7-Zip SDK is a Git submodule, so initialize it before building:
+Download them from [Releases](https://github.com/WangWindow/x/releases):
 
 ```bash
-git submodule update --init --recursive
-cargo build --workspace --release
+sudo dpkg -i x_0.1.0_amd64.deb
+sudo pacman -U x-0.1.0-1-x86_64.pkg.tar.zst
 ```
 
-Run the applications locally with:
+Replace the version and architecture as needed. Debian packages require glibc
+2.39 or newer.
+
+To build from source, see [Development](docs/development.md).
+
+## Use
 
 ```bash
-cargo run -p pulp-cli -- --help
-cargo run -p pulp-ui
+x                    # open the archive browser
+x backup.7z          # open an archive directly
+x list archive.zip   # list from the terminal
+x extract archive.zip
 ```
 
-- `pulp-cli` for terminal workflows
-- `pulp-ui` built with [gpui](https://gpui.rs/) and [gpui-component](https://longbridge.github.io/gpui-component/)
-- A small C/C++ ABI bridge for the native archive engine
+The interface follows Bandizip: `Ctrl+E` extracts, `Ctrl+Shift+C` extracts to the
+current folder, `Ctrl+Shift+S` uses smart extraction, and `F4` closes the
+archive. Drag archives or files onto the window to open or create archives.
+
+## Documentation
+
+- [Using x](docs/usage.md): desktop interface, drag and drop, shortcuts, file
+  manager integration, and command-line examples.
+- [Development](docs/development.md): building, packaging, workspace layout,
+  and the archive engine.
+- [Third-party notices](THIRD_PARTY_NOTICES.md)
 
 ## License
 
-Unless otherwise stated, Pulp's original source code is released under the MIT License; see [LICENSE](LICENSE).
-
-Third-party dependencies and the embedded 7-Zip `Format7zF` SDK are not relicensed under MIT and retain their upstream terms. The SDK includes LGPL-2.1-or-later and BSD-licensed components, as well as the unRAR restriction for RAR decompression. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the upstream notices in [`crates/pulp/native/sdk/DOC/`](crates/pulp/native/sdk/DOC/) before redistributing binaries.
+x's original source code is released under the MIT License; see [LICENSE](LICENSE).
+The embedded 7-Zip `Format7zF` SDK and other dependencies retain their upstream
+licenses and notices.

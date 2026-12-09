@@ -1,0 +1,18 @@
+[package]
+name = "format7z"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Safe Rust bindings to the embedded 7-Zip Format7zF SDK"
+build = "build.rs"
+links = "format7z"
+
+[dependencies]
+thiserror = { workspace = true }
+
+[build-dependencies]
+cc = { workspace = true }
+
+[lints]
+workspace = true

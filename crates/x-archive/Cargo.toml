@@ -1,0 +1,13 @@
+[package]
+name = "x-archive"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Archive operations, filesystem adapters and extraction policies for x"
+
+[dependencies]
+format7z = { workspace = true }
+
+[lints]
+workspace = true

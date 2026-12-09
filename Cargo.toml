@@ -1,10 +1,10 @@
 [workspace]
 members = [
-    "crates/pulp",
-    "crates/pulp-cli",
-    "crates/pulp-ui",
+    "crates/format7z",
+    "crates/x-archive",
+    "crates/x-app",
 ]
-default-members = ["crates/pulp-cli", "crates/pulp-ui"]
+default-members = ["crates/x-app"]
 resolver = "3"
 
 [workspace.package]
@@ -24,19 +24,14 @@ panic = "abort"   # Disables panic handlers for a smaller release binary.
 strip = true      # Removes debug symbols from release artifacts.
 
 [workspace.dependencies]
-pulp = { path = "crates/pulp", version = "0.1.0" }
+format7z = { path = "crates/format7z", version = "0.1.0" }
+x-archive = { path = "crates/x-archive", version = "0.1.0" }
 
 cc = "1.4"
 clap = { version = "4.6", features = ["derive"] }
-dark-light = "3.0"
-filetime = "0.2"
-gpui = "0.2.2"
-gpui-component = { version = "0.5.1", default-features = false }
-infer = { version = "0.22", default-features = false }
-lucide-icons = { version = "1.34", default-features = false }
+cpui = { version = "0.2", features = ["i18n"] }
 rpassword = "7.3"
 serde = { version = "1.0", features = ["derive"] }
-serde_yaml = "0.9"
 toml = "1"
 thiserror = "2.0"
 

@@ -1,0 +1,25 @@
+[package]
+name = "x-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "x archive manager: command-line tools and CPUI desktop interface"
+
+[[bin]]
+name = "x"
+path = "src/main.rs"
+
+[dependencies]
+x-archive = { workspace = true }
+
+clap = { workspace = true }
+cpui = { workspace = true }
+rpassword = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+toml = { workspace = true }
+
+[lints]
+workspace = true
