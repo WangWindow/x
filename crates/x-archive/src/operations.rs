@@ -604,8 +604,12 @@ mod tests {
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use super::{LoadedArchive, build_folder_map, plan_extract_layout, same_or_descendant};
-    use format7z::{ArchiveEntry, EntryId, EntryKind, EntryName};
+    use super::{
+        ArchiveOptions, LoadedArchive, build_folder_map, create_archive, extract_archive,
+        load_archive, plan_extract_layout, same_or_descendant,
+    };
+    use crate::OverwritePolicy;
+    use format7z::{ArchiveEntry, ArchiveFormatId, CreateOptions, EntryId, EntryKind, EntryName};
 
     fn temp_root(label: &str) -> PathBuf {
         let nanos = SystemTime::now()
@@ -713,6 +717,50 @@ mod tests {
         assert_eq!(layout.root, base.join("archive_2"));
 
         fs::remove_dir_all(root).expect("cleanup");
+    }
+
+    #[test]
+    fn selected_extraction_skips_other_entries_without_finishing_them() {
+        for format in ["zip", "7z"] {
+            let root = temp_root(&format!("selected-extract-{format}"));
+            fs::create_dir_all(&root).expect("test root");
+            let first = root.join("a.txt");
+            let folder = root.join("docs");
+            fs::create_dir_all(&folder).expect("docs folder");
+            let second = folder.join("b.txt");
+            fs::write(&first, b"a").expect("first source");
+            fs::write(&second, b"b").expect("second source");
+            let archive_path = root.join(format!("sample.{format}"));
+            let options = ArchiveOptions::default();
+            create_archive(
+                vec![first, folder],
+                archive_path.clone(),
+                ArchiveFormatId::new(format),
+                CreateOptions::default(),
+                false,
+                &options,
+            )
+            .expect("archive should be created");
+            let archive = load_archive(archive_path, &options).expect("archive should load");
+            let destination = root.join("out");
+            let selected = BTreeSet::from([String::from("docs/b.txt")]);
+            extract_archive(
+                &archive,
+                destination.clone(),
+                selected,
+                OverwritePolicy::Rename,
+                false,
+                &options,
+            )
+            .expect("selected extraction should finish");
+
+            assert_eq!(
+                fs::read(destination.join("docs/b.txt")).expect("selected file"),
+                b"b"
+            );
+            assert!(!destination.join("a.txt").exists());
+            fs::remove_dir_all(root).expect("cleanup");
+        }
     }
 
     #[test]

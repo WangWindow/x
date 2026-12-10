@@ -457,10 +457,28 @@ unsafe fn extract_begin_inner(
     if let Err(error) = state.common.context.check_cancelled() {
         return state.common.fail(error);
     }
-    if state.writer.take().is_some() || state.current.take().is_some() {
+    if state.writer.take().is_some() {
         return state.common.fail(ArchiveError::Internal(
             "native started an entry before finishing the previous entry".to_owned(),
         ));
+    }
+    if let Some(previous) = state.current.take() {
+        if state.decision == 0 {
+            // Some handlers do not report an operation result for a skipped
+            // entry. Finish it here so the sink and the next entry start clean.
+            if let Err(error) =
+                state
+                    .sink
+                    .finish(&previous, EntryOutcome::Skipped, state.common.context)
+            {
+                return state.common.fail(error);
+            }
+        } else {
+            state.current = Some(previous);
+            return state.common.fail(ArchiveError::Internal(
+                "native started an entry before finishing the previous entry".to_owned(),
+            ));
+        }
     }
     let entry = match entry_from_native(info) {
         Ok(entry) => entry,
