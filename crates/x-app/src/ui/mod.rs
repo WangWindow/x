@@ -9,6 +9,7 @@ mod format;
 mod i18n;
 mod job;
 mod paths;
+mod source_picker;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -18,6 +19,7 @@ use x_archive::{ArchiveError, ArchiveResult, CreateOptions, EntryKind, Operation
 
 use dialogs::{CompressDialog, DialogState, ExtractDialog};
 use job::{JobEvent, JobOutput, PendingPassword, RunningJob};
+use source_picker::SourcePicker;
 
 use crate::settings::{OverwriteSetting, SettingsFile, load_user_settings, save_settings_atomic};
 use crate::{integration, logging};
@@ -41,6 +43,7 @@ pub struct XApp {
     pub(super) pending_password: Option<PendingPassword>,
     pub(super) extract_dialog: Option<ExtractDialog>,
     pub(super) compress_dialog: Option<CompressDialog>,
+    pub(super) source_picker: Option<SourcePicker>,
     pub(super) dialogs: DialogState,
     pub(super) settings_open: bool,
     pub(super) about_open: bool,
@@ -97,6 +100,7 @@ impl XApp {
             pending_password: None,
             extract_dialog: None,
             compress_dialog: None,
+            source_picker: None,
             dialogs: DialogState::default(),
             settings_open: false,
             about_open: false,
@@ -891,6 +895,7 @@ impl App for XApp {
         self.ui_progress(ui);
         self.ui_extract_dialog(ui);
         self.ui_compress_dialog(ui);
+        self.ui_source_picker(ui);
         self.ui_settings_dialog(ui);
         self.ui_about_dialog(ui);
         self.ui_password_dialog(ui);
@@ -1042,6 +1047,18 @@ mod visual_tests {
             }
             Ok("settings") => {
                 app.settings_open = true;
+            }
+            Ok("picker") => {
+                let mut dialog = super::dialogs::CompressDialog::new(
+                    &app.settings,
+                    &app.formats,
+                    Vec::new(),
+                    std::path::PathBuf::from("/tmp/opencode"),
+                );
+                dialog.output = String::from("/tmp/opencode/x-test/archive.zip");
+                dialog.output_is_auto = false;
+                app.compress_dialog = Some(dialog);
+                app.source_picker = Some(super::source_picker::SourcePicker::new("/tmp/opencode"));
             }
             _ => {}
         }

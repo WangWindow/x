@@ -3,13 +3,14 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use cpui::{FileDialog, IconName, Place, Scrollbar, Style, Ui, t};
+use cpui::{FileDialog, IconName, Key, Place, Scrollbar, Style, Ui, t};
 use x_archive::{CreateOptions, OperationKind, Password};
 
 use super::XApp;
 use super::archive::{ExtractLayout, FormatOption, LoadedArchive};
 use super::format::{entry_icon, format_bytes, format_duration, format_speed};
 use super::paths;
+use super::source_picker::SourcePicker;
 use crate::settings::{LanguagePreference, OverwriteSetting, SettingsFile, ThemePreference};
 use crate::{integration, logging};
 
@@ -190,6 +191,7 @@ pub struct DialogState {
     pub about_open: bool,
     pub password_open: bool,
     pub quit_open: bool,
+    pub picker_open: bool,
 }
 
 /// Keeps a dialog open while its state exists, then detects dismissal.
@@ -222,17 +224,6 @@ impl XApp {
             && let Some(dialog) = &mut self.extract_dialog
         {
             dialog.destination = path.display().to_string();
-        }
-        let formats = &self.formats;
-        if let Some(paths) = ui.file_dialog_result("compress-add-files")
-            && let Some(dialog) = &mut self.compress_dialog
-        {
-            dialog.add_sources(formats, paths.iter().filter(|path| path.is_file()).cloned());
-        }
-        if let Some(paths) = ui.file_dialog_result("compress-add-folders")
-            && let Some(dialog) = &mut self.compress_dialog
-        {
-            dialog.add_sources(formats, paths.iter().filter(|path| path.is_dir()).cloned());
         }
         if let Some([path]) = ui.file_dialog_result("compress-output")
             && let Some(dialog) = &mut self.compress_dialog
@@ -434,6 +425,7 @@ impl XApp {
             .collect::<Vec<_>>();
         let mut cancel = false;
         let mut submit = false;
+        let mut picker_start = None;
         {
             let Some(dialog) = self.compress_dialog.as_mut() else {
                 return;
@@ -441,8 +433,6 @@ impl XApp {
             let title = t!("compress-title").to_string();
             let sources_label = t!("compress-sources").to_string();
             let add_label = t!("compress-add").to_string();
-            let add_files = t!("compress-add-files").to_string();
-            let add_folder = t!("compress-add-folder").to_string();
             let no_sources = t!("compress-no-sources").to_string();
             let output_label = t!("compress-output").to_string();
             let browse_label = t!("compress-browse").to_string();
@@ -462,6 +452,7 @@ impl XApp {
             )
             .to_string();
             let mut remove = None;
+            let mut open_picker = false;
             let max_height = (ui.window_size().1 - 180.0).max(200.0);
             ui.dialog("compress-dialog").title(title).children(|ui| {
                 let theme = ui.theme();
@@ -512,60 +503,16 @@ impl XApp {
                                         }
                                     });
                             }
-                            let add = ui
+                            if ui
                                 .button(add_label)
                                 .outline()
                                 .small()
                                 .icon(IconName::FilePlus)
-                                .response();
-                            ui.dropdown_menu(&add).children(|ui| {
-                                if ui.menu_item(add_files).clicked() {
-                                    ui.show_file_dialog(
-                                        "compress-add-files",
-                                        with_directory(
-                                            FileDialog::open_files(),
-                                            output_directory(dialog),
-                                        ),
-                                    );
-                                }
-                                if ui.menu_item(add_folder).clicked() {
-                                    ui.show_file_dialog(
-                                        "compress-add-folders",
-                                        with_directory(
-                                            FileDialog::open_folder(),
-                                            output_directory(dialog),
-                                        ),
-                                    );
-                                }
-                            });
+                                .clicked()
+                            {
+                                open_picker = true;
+                            }
                             ui.text(sources_summary).text_sm().muted();
-                        });
-                        ui.field(output_label).children(|ui| {
-                            ui.row().w_fill().gap(8).items_center().children(|ui| {
-                                if ui.text_input(&mut dialog.output).w_fill().changed() {
-                                    dialog.output_is_auto = false;
-                                }
-                                if ui.button(browse_label).outline().clicked() {
-                                    let output = paths::input(&dialog.output);
-                                    let file_name = output
-                                        .file_name()
-                                        .map(|name| name.to_string_lossy().into_owned())
-                                        .unwrap_or_else(|| {
-                                            dialog.format(&formats).map_or_else(
-                                                || String::from("archive.zip"),
-                                                |format| format!("archive.{}", format.extension),
-                                            )
-                                        });
-                                    let file_dialog = FileDialog::save_file()
-                                        .title(t!("compress-output").to_string())
-                                        .file_name(file_name);
-                                    let file_dialog = with_directory(
-                                        file_dialog,
-                                        output.parent().map(Path::to_owned),
-                                    );
-                                    ui.show_file_dialog("compress-output", file_dialog);
-                                }
-                            });
                         });
                         ui.field(format_label).children(|ui| {
                             if ui
@@ -588,7 +535,40 @@ impl XApp {
                                 .placeholder(password_hint)
                                 .w_fill();
                         });
+                        ui.text(t!("compress-location", path = dialog.output.clone()).to_string())
+                            .text_sm()
+                            .truncate()
+                            .muted();
                         ui.collapsible(advanced_label).children(|ui| {
+                            ui.field(output_label).children(|ui| {
+                                ui.row().w_fill().gap(8).items_center().children(|ui| {
+                                    if ui.text_input(&mut dialog.output).w_fill().changed() {
+                                        dialog.output_is_auto = false;
+                                    }
+                                    if ui.button(browse_label).outline().clicked() {
+                                        let output = paths::input(&dialog.output);
+                                        let file_name = output
+                                            .file_name()
+                                            .map(|name| name.to_string_lossy().into_owned())
+                                            .unwrap_or_else(|| {
+                                                dialog.format(&formats).map_or_else(
+                                                    || String::from("archive.zip"),
+                                                    |format| {
+                                                        format!("archive.{}", format.extension)
+                                                    },
+                                                )
+                                            });
+                                        let file_dialog = FileDialog::save_file()
+                                            .title(t!("compress-output").to_string())
+                                            .file_name(file_name);
+                                        let file_dialog = with_directory(
+                                            file_dialog,
+                                            output.parent().map(Path::to_owned),
+                                        );
+                                        ui.show_file_dialog("compress-output", file_dialog);
+                                    }
+                                });
+                            });
                             ui.switch(&mut dialog.encrypt_headers, headers_label)
                                 .disabled(dialog.password.is_empty());
                             ui.switch(&mut dialog.solid, solid_label);
@@ -612,6 +592,17 @@ impl XApp {
                 dialog.sources_size = dialog.sources_size.saturating_sub(path_size(&source));
                 dialog.refresh_output(&formats);
             }
+            if open_picker {
+                picker_start = Some(
+                    output_directory(dialog)
+                        .filter(|directory| directory.is_dir())
+                        .unwrap_or_else(|| paths::absolute(Path::new("."))),
+                );
+            }
+        }
+        if let Some(start) = picker_start {
+            self.source_picker = Some(SourcePicker::new(start));
+            self.dialogs.picker_open = false;
         }
         if !ui.is_dialog_open("compress-dialog") {
             self.compress_dialog = None;
@@ -626,6 +617,156 @@ impl XApp {
         }
         if submit {
             self.submit_compress_dialog(ui);
+        }
+    }
+
+    /// Renders the combined file and folder picker for compress sources.
+    pub(super) fn ui_source_picker(&mut self, ui: &mut Ui<'_>) {
+        let present = self.source_picker.is_some();
+        if !ensure_open(ui, "source-picker", &mut self.dialogs.picker_open, present) {
+            self.source_picker = None;
+            return;
+        }
+        let mut cancel = false;
+        let mut add = false;
+        let mut navigate = None;
+        let mut go = false;
+        let mut up = false;
+        {
+            let Some(picker) = self.source_picker.as_mut() else {
+                return;
+            };
+            let title = t!("source-picker-title").to_string();
+            let go_label = t!("source-picker-go").to_string();
+            let up_label = t!("source-picker-up").to_string();
+            let open_label = t!("source-picker-open").to_string();
+            let empty_label = t!("source-picker-empty").to_string();
+            let add_label = t!("source-picker-add").to_string();
+            let cancel_label = t!("action-cancel").to_string();
+            let entries = picker.entries.clone();
+            let selected_count = picker.selected.len();
+            let error = picker.error.clone();
+            ui.dialog("source-picker").title(title).children(|ui| {
+                ui.row().w_fill().gap(8).items_center().children(|ui| {
+                    if ui
+                        .button(up_label)
+                        .outline()
+                        .small()
+                        .icon(IconName::ChevronUp)
+                        .clicked()
+                    {
+                        up = true;
+                    }
+                    let path = ui.text_input(&mut picker.path_input).w_fill().response();
+                    if ui.button(go_label).outline().small().clicked()
+                        || (path.focused() && ui.key_pressed(Key::Enter))
+                    {
+                        go = true;
+                    }
+                });
+                if let Some(error) = error {
+                    let color = ui.theme().danger;
+                    ui.text(error).text_sm().text_color(color);
+                }
+                let theme = ui.theme();
+                ui.scroll()
+                    .max_h(360)
+                    .w_fill()
+                    .border(1, theme.border)
+                    .rounded(theme.radius)
+                    .p(6)
+                    .children(|ui| {
+                        if entries.is_empty() {
+                            ui.text(empty_label).text_sm().muted();
+                        }
+                        for entry in entries {
+                            ui.row().w_fill().gap(6).items_center().children(|ui| {
+                                ui.icon(if entry.is_dir {
+                                    IconName::Folder
+                                } else {
+                                    IconName::File
+                                })
+                                .size(14)
+                                .text_color(theme.muted_foreground);
+                                let mut checked = picker.selected.contains(&entry.path);
+                                if ui.checkbox(&mut checked, &entry.name).changed() {
+                                    if checked {
+                                        picker.selected.insert(entry.path.clone());
+                                    } else {
+                                        picker.selected.remove(&entry.path);
+                                    }
+                                }
+                                ui.spacer();
+                                if entry.is_dir
+                                    && ui
+                                        .button(open_label.clone())
+                                        .icon(IconName::ChevronRight)
+                                        .ghost()
+                                        .small()
+                                        .icon_only()
+                                        .tooltip(open_label.clone())
+                                        .clicked()
+                                {
+                                    navigate = Some(entry.path.clone());
+                                }
+                            });
+                        }
+                    });
+                ui.text(t!("source-picker-selected", count = selected_count).to_string())
+                    .text_sm()
+                    .muted();
+                ui.row().w_fill().justify_end().gap(8).children(|ui| {
+                    if ui.button(cancel_label).outline().clicked() {
+                        cancel = true;
+                    }
+                    if ui
+                        .button(add_label)
+                        .primary()
+                        .disabled(picker.selected.is_empty())
+                        .clicked()
+                    {
+                        add = true;
+                    }
+                });
+            });
+        }
+        if !ui.is_dialog_open("source-picker") {
+            self.source_picker = None;
+            self.dialogs.picker_open = false;
+            return;
+        }
+        if cancel {
+            ui.close_dialog("source-picker");
+            self.source_picker = None;
+            self.dialogs.picker_open = false;
+            return;
+        }
+        if let Some(directory) = navigate
+            && let Some(picker) = self.source_picker.as_mut()
+        {
+            picker.navigate(directory);
+        }
+        if go && let Some(picker) = self.source_picker.as_mut() {
+            picker.navigate(paths::input(&picker.path_input));
+        }
+        if up
+            && let Some(picker) = self.source_picker.as_mut()
+            && let Some(parent) = picker.directory.parent().map(Path::to_owned)
+        {
+            picker.navigate(parent);
+        }
+        if add {
+            ui.close_dialog("source-picker");
+            let selected = self
+                .source_picker
+                .as_mut()
+                .map(SourcePicker::take_selected)
+                .unwrap_or_default();
+            self.source_picker = None;
+            self.dialogs.picker_open = false;
+            if let Some(dialog) = self.compress_dialog.as_mut() {
+                dialog.add_sources(&self.formats, selected.into_iter());
+            }
         }
     }
 

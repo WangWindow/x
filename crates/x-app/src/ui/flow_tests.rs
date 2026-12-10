@@ -286,6 +286,51 @@ fn compress_dialog_creates_an_archive() {
 }
 
 #[test]
+fn source_picker_adds_files_and_folders_together() {
+    let _guard = flow_lock();
+    let root = temp_root("source-picker");
+    let folder = root.join("photos");
+    std::fs::create_dir_all(&folder).expect("folder");
+    let file = root.join("note.txt");
+    std::fs::write(&file, b"note").expect("file");
+    let (mut context, mut target) = target();
+    let mut app = setup_app(None);
+    app.started = true;
+    context.frame(&mut target, &mut app);
+
+    click(&mut context, &mut target, &mut app, "New");
+    context.frame(&mut target, &mut app);
+    {
+        let dialog = app.compress_dialog.as_mut().expect("compress dialog");
+        dialog.fallback_directory = root.clone();
+        dialog.output = root.join("archive.zip").display().to_string();
+        dialog.output_is_auto = false;
+    }
+    context.frame(&mut target, &mut app);
+    click(&mut context, &mut target, &mut app, "Add…");
+    context.frame(&mut target, &mut app);
+
+    let picker = app.source_picker.as_mut().expect("source picker");
+    assert_eq!(picker.directory, root);
+    let names = picker
+        .entries
+        .iter()
+        .map(|entry| entry.name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["photos", "note.txt"]);
+    picker.selected = std::collections::BTreeSet::from([folder.clone(), file.clone()]);
+    context.frame(&mut target, &mut app);
+    click(&mut context, &mut target, &mut app, "Add selected");
+    context.frame(&mut target, &mut app);
+
+    let dialog = app.compress_dialog.as_ref().expect("compress dialog");
+    assert!(dialog.sources.contains(&folder));
+    assert!(dialog.sources.contains(&file));
+    assert!(app.source_picker.is_none());
+    std::fs::remove_dir_all(root).expect("cleanup");
+}
+
+#[test]
 fn dropping_an_archive_opens_it() {
     let _guard = flow_lock();
     let root = temp_root("drop");

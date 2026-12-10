@@ -52,8 +52,12 @@ existing data. A top-level folder `xxx` is written as
 `report.txt` becomes `report_1.txt`. The resolved path preview updates before
 extraction starts.
 
-A new archive starts beside its first source and follows the source list until
-you edit the archive path. Changing the format updates the extension, and an
+Add files and folders together with the single **Add…** picker; folders open
+with the **Open** button while their checkboxes select them.
+
+A new archive starts beside its first source and follows the source list. The
+main dialog shows **Will create**; expand **Advanced** only when you need to
+change the archive path. Changing the format updates the extension, and an
 automatic name avoids replacing the source or an existing archive.
 
 ## Keyboard shortcuts
