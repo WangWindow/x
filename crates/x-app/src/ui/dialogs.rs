@@ -7,8 +7,9 @@ use cpui::{FileDialog, IconName, Place, Scrollbar, Style, Ui, t};
 use x_archive::{CreateOptions, OperationKind, Password};
 
 use super::XApp;
-use super::archive::FormatOption;
+use super::archive::{FormatOption, LoadedArchive};
 use super::format::{entry_icon, format_bytes, format_duration, format_speed};
+use super::paths;
 use crate::settings::{LanguagePreference, OverwriteSetting, SettingsFile, ThemePreference};
 use crate::{integration, logging};
 
@@ -49,14 +50,40 @@ impl ExtractDialog {
     }
 }
 
+/// Resolves the destination the extract dialog will actually write to.
+fn resolved_destination(
+    archive: &LoadedArchive,
+    destination: &str,
+    smart: bool,
+) -> Result<PathBuf, String> {
+    let destination = paths::input(destination);
+    if destination.exists() && !destination.is_dir() {
+        return Err(t!("extract-destination-not-folder").to_string());
+    }
+    if smart {
+        super::archive::smart_destination(
+            archive,
+            &destination,
+            x_archive::CollisionPolicy::AutoRename,
+        )
+        .map_err(|error| error.to_string())
+    } else {
+        Ok(destination)
+    }
+}
+
 /// Settings captured when the compress dialog opens.
 pub struct CompressDialog {
     /// Files and folders to include.
     pub sources: Vec<PathBuf>,
     /// Cached total size of the sources.
     pub sources_size: u64,
+    /// Folder used when there are no sources to name the archive after.
+    pub fallback_directory: PathBuf,
     /// Output archive path.
     pub output: String,
+    /// Whether `output` follows sources and format instead of user edits.
+    pub output_is_auto: bool,
     /// Index into the writable formats.
     pub format_index: usize,
     /// Compression level from 0 to 9.
@@ -82,7 +109,7 @@ impl CompressDialog {
         settings: &SettingsFile,
         formats: &[FormatOption],
         sources: Vec<PathBuf>,
-        output: String,
+        fallback_directory: PathBuf,
     ) -> Self {
         let format_index = formats
             .iter()
@@ -108,11 +135,24 @@ impl CompressDialog {
                     })
             })
             .map_or(0, |index| index + 1);
+        let sources = sources
+            .into_iter()
+            .map(|source| paths::absolute(&source))
+            .collect::<Vec<_>>();
         let sources_size = sources.iter().map(|source| path_size(source)).sum();
+        let extension = formats
+            .get(format_index)
+            .map_or("zip", |format| format.extension.as_str());
+        let output = paths::unique_archive_path(
+            paths::default_archive_path(&sources, extension, &fallback_directory),
+            &sources,
+        );
         Self {
             sources,
             sources_size,
-            output,
+            fallback_directory,
+            output: output.display().to_string(),
+            output_is_auto: true,
             format_index,
             level: settings.archive.compression_level,
             method_index,
@@ -122,6 +162,37 @@ impl CompressDialog {
             test_after: settings.archive.test_after_create,
             error: None,
         }
+    }
+
+    /// Recomputes an untouched output path after sources or format change.
+    pub fn refresh_output(&mut self, formats: &[FormatOption]) {
+        if !self.output_is_auto {
+            return;
+        }
+        let extension = self
+            .format(formats)
+            .map_or("zip", |format| format.extension.as_str());
+        let output = paths::unique_archive_path(
+            paths::default_archive_path(&self.sources, extension, &self.fallback_directory),
+            &self.sources,
+        );
+        self.output = output.display().to_string();
+    }
+
+    /// Adds files or folders and updates an automatic output path.
+    pub fn add_sources(
+        &mut self,
+        formats: &[FormatOption],
+        candidates: impl Iterator<Item = PathBuf>,
+    ) {
+        for path in candidates {
+            let path = paths::absolute(&path);
+            if !self.sources.contains(&path) {
+                self.sources_size = self.sources_size.saturating_add(path_size(&path));
+                self.sources.push(path);
+            }
+        }
+        self.refresh_output(formats);
     }
 
     /// Returns the currently selected writable format.
@@ -186,25 +257,27 @@ impl XApp {
         if let Some([path]) = ui.file_dialog_result("open-archive") {
             self.open_path(path.clone(), ui);
         }
-        if let Some([path]) = ui.file_dialog_result("extract-destination") {
-            if let Some(dialog) = &mut self.extract_dialog {
-                dialog.destination = path.display().to_string();
-            }
+        if let Some([path]) = ui.file_dialog_result("extract-destination")
+            && let Some(dialog) = &mut self.extract_dialog
+        {
+            dialog.destination = path.display().to_string();
         }
-        if let Some(paths) = ui.file_dialog_result("compress-add-files") {
-            if let Some(dialog) = &mut self.compress_dialog {
-                add_sources(dialog, paths.iter().cloned().filter(|path| path.is_file()));
-            }
+        let formats = &self.formats;
+        if let Some(paths) = ui.file_dialog_result("compress-add-files")
+            && let Some(dialog) = &mut self.compress_dialog
+        {
+            dialog.add_sources(formats, paths.iter().filter(|path| path.is_file()).cloned());
         }
-        if let Some(paths) = ui.file_dialog_result("compress-add-folders") {
-            if let Some(dialog) = &mut self.compress_dialog {
-                add_sources(dialog, paths.iter().cloned().filter(|path| path.is_dir()));
-            }
+        if let Some(paths) = ui.file_dialog_result("compress-add-folders")
+            && let Some(dialog) = &mut self.compress_dialog
+        {
+            dialog.add_sources(formats, paths.iter().filter(|path| path.is_dir()).cloned());
         }
-        if let Some([path]) = ui.file_dialog_result("compress-output") {
-            if let Some(dialog) = &mut self.compress_dialog {
-                dialog.output = path.display().to_string();
-            }
+        if let Some([path]) = ui.file_dialog_result("compress-output")
+            && let Some(dialog) = &mut self.compress_dialog
+        {
+            dialog.output = path.display().to_string();
+            dialog.output_is_auto = false;
         }
     }
 
@@ -222,6 +295,7 @@ impl XApp {
         }
         let mut cancel = false;
         let mut submit = false;
+        let archive = self.archive.as_ref();
         {
             let Some(dialog) = self.extract_dialog.as_mut() else {
                 return;
@@ -234,6 +308,7 @@ impl XApp {
             let restore_label = t!("extract-restore-metadata").to_string();
             let open_label = t!("extract-open-after").to_string();
             let delete_label = t!("extract-delete-after").to_string();
+            let advanced_label = t!("extract-advanced").to_string();
             let cancel_label = t!("action-cancel").to_string();
             let extract_label = t!("extract-button").to_string();
             let all_label = if dialog.selected.is_empty() {
@@ -255,10 +330,10 @@ impl XApp {
                     ui.row().w_fill().gap(8).items_center().children(|ui| {
                         ui.text_input(&mut dialog.destination).w_fill();
                         if ui.button(browse_label).outline().clicked() {
-                            let destination = dialog.destination.trim().to_owned();
                             let mut file_dialog = FileDialog::open_folder()
                                 .title(t!("extract-destination").to_string());
-                            if !destination.is_empty() {
+                            let destination = paths::input(&dialog.destination);
+                            if destination.is_dir() {
                                 file_dialog = file_dialog.directory(destination);
                             }
                             ui.show_file_dialog("extract-destination", file_dialog);
@@ -266,13 +341,31 @@ impl XApp {
                     });
                 });
                 ui.switch(&mut dialog.smart, smart_label);
+                if let Some(archive) = archive {
+                    match resolved_destination(archive, &dialog.destination, dialog.smart) {
+                        Ok(destination) => {
+                            ui.text(
+                                t!("extract-resolved", path = destination.display().to_string())
+                                    .to_string(),
+                            )
+                            .text_sm()
+                            .muted();
+                        }
+                        Err(error) => {
+                            let color = ui.theme().danger;
+                            ui.text(error).text_sm().text_color(color);
+                        }
+                    }
+                }
                 ui.field(overwrite_label_text).children(|ui| {
                     ui.select(&mut dialog.overwrite, &overwrite_options)
                         .w_fill();
                 });
-                ui.switch(&mut dialog.restore_metadata, restore_label);
                 ui.switch(&mut dialog.open_after, open_label);
                 ui.switch(&mut dialog.delete_after, delete_label);
+                ui.collapsible(advanced_label).children(|ui| {
+                    ui.switch(&mut dialog.restore_metadata, restore_label);
+                });
                 ui.text(counts).text_sm().muted();
                 dialog_error(ui, &dialog.error);
                 ui.row().w_fill().justify_end().gap(8).children(|ui| {
@@ -318,14 +411,20 @@ impl XApp {
             ui.close_dialog("extract-dialog");
             return;
         };
-        let destination = PathBuf::from(dialog.destination.trim());
+        let destination = match resolved_destination(&archive, &dialog.destination, dialog.smart) {
+            Ok(destination) => destination,
+            Err(error) => {
+                if let Some(dialog) = self.extract_dialog.as_mut() {
+                    dialog.error = Some(error);
+                }
+                return;
+            }
+        };
         let selected = dialog.selected.clone();
-        let smart = dialog.smart;
         let overwrite = dialog.overwrite;
         let restore_metadata = dialog.restore_metadata;
-        let open_after = dialog.open_after;
+        let open_after = dialog.open_after.then(|| destination.clone());
         let delete_after = dialog.delete_after;
-        let open_after = open_after.then(|| destination.clone());
         self.extract_dialog = None;
         self.dialogs.extract_open = false;
         ui.close_dialog("extract-dialog");
@@ -334,7 +433,6 @@ impl XApp {
             archive,
             destination,
             selected,
-            smart,
             overwrite,
             restore_metadata,
             open_after,
@@ -382,6 +480,7 @@ impl XApp {
             let headers_label = t!("compress-encrypt-headers").to_string();
             let solid_label = t!("compress-solid").to_string();
             let test_label = t!("compress-test").to_string();
+            let advanced_label = t!("compress-advanced").to_string();
             let cancel_label = t!("action-cancel").to_string();
             let create_label = t!("compress-button").to_string();
             let levels = [
@@ -430,7 +529,7 @@ impl XApp {
                                 ui.text(no_sources).text_sm().muted();
                             } else {
                                 ui.scroll()
-                                    .h(150)
+                                    .h(96)
                                     .border(1, theme.border)
                                     .rounded(theme.radius)
                                     .p(6)
@@ -502,28 +601,28 @@ impl XApp {
                         });
                         ui.field(output_label).children(|ui| {
                             ui.row().w_fill().gap(8).items_center().children(|ui| {
-                                ui.text_input(&mut dialog.output).w_fill();
+                                if ui.text_input(&mut dialog.output).w_fill().changed() {
+                                    dialog.output_is_auto = false;
+                                }
                                 if ui.button(browse_label).outline().clicked() {
-                                    let name = dialog
-                                        .format(&formats)
-                                        .map(|format| format!("archive.{}", format.extension))
-                                        .unwrap_or_else(|| String::from("archive.zip"));
-                                    let output = PathBuf::from(dialog.output.trim());
+                                    let output = paths::input(&dialog.output);
                                     let file_name = output
                                         .file_name()
                                         .map(|name| name.to_string_lossy().into_owned())
-                                        .unwrap_or(name);
-                                    let dialog = FileDialog::save_file()
+                                        .unwrap_or_else(|| {
+                                            dialog.format(&formats).map_or_else(
+                                                || String::from("archive.zip"),
+                                                |format| format!("archive.{}", format.extension),
+                                            )
+                                        });
+                                    let file_dialog = FileDialog::save_file()
                                         .title(t!("compress-output").to_string())
                                         .file_name(file_name);
-                                    let dialog = with_directory(
-                                        dialog,
-                                        output
-                                            .parent()
-                                            .filter(|parent| !parent.as_os_str().is_empty())
-                                            .map(Path::to_owned),
+                                    let file_dialog = with_directory(
+                                        file_dialog,
+                                        output.parent().map(Path::to_owned),
                                     );
-                                    ui.show_file_dialog("compress-output", dialog);
+                                    ui.show_file_dialog("compress-output", file_dialog);
                                 }
                             });
                         });
@@ -533,10 +632,13 @@ impl XApp {
                                     .select(&mut dialog.format_index, &format_options)
                                     .w_fill()
                                     .changed()
-                                    && let Some(format) = formats.get(dialog.format_index)
                                 {
-                                    dialog.output =
-                                        replace_extension(&dialog.output, &format.extension);
+                                    if dialog.output_is_auto {
+                                        dialog.refresh_output(&formats);
+                                    } else if let Some(format) = formats.get(dialog.format_index) {
+                                        dialog.output =
+                                            replace_extension(&dialog.output, &format.extension);
+                                    }
                                     if dialog.method_index >= dialog.method_count(&formats) {
                                         dialog.method_index = 0;
                                     }
@@ -546,23 +648,23 @@ impl XApp {
                                 ui.select(&mut dialog.level, &levels).w_fill();
                             });
                         });
-                        ui.row().w_fill().gap(12).children(|ui| {
+                        ui.field(password_label).children(|ui| {
+                            ui.text_input(&mut dialog.password)
+                                .password()
+                                .revealable()
+                                .placeholder(password_hint)
+                                .w_fill();
+                        });
+                        ui.collapsible(advanced_label).children(|ui| {
                             ui.field(method_label).children(|ui| {
                                 ui.select(&mut dialog.method_index, &method_options)
                                     .w_fill();
                             });
-                            ui.field(password_label).children(|ui| {
-                                ui.text_input(&mut dialog.password)
-                                    .password()
-                                    .revealable()
-                                    .placeholder(password_hint)
-                                    .w_fill();
-                            });
+                            ui.switch(&mut dialog.encrypt_headers, headers_label)
+                                .disabled(dialog.password.is_empty());
+                            ui.switch(&mut dialog.solid, solid_label);
+                            ui.switch(&mut dialog.test_after, test_label);
                         });
-                        ui.switch(&mut dialog.encrypt_headers, headers_label)
-                            .disabled(dialog.password.is_empty());
-                        ui.switch(&mut dialog.solid, solid_label);
-                        ui.switch(&mut dialog.test_after, test_label);
                         dialog_error(ui, &dialog.error);
                     });
                 ui.row().w_fill().justify_end().gap(8).children(|ui| {
@@ -574,11 +676,12 @@ impl XApp {
                     }
                 });
             });
-            if let Some(index) = remove {
-                if let Some(source) = dialog.sources.get(index).cloned() {
-                    dialog.sources.remove(index);
-                    dialog.sources_size = dialog.sources_size.saturating_sub(path_size(&source));
-                }
+            if let Some(index) = remove
+                && let Some(source) = dialog.sources.get(index).cloned()
+            {
+                dialog.sources.remove(index);
+                dialog.sources_size = dialog.sources_size.saturating_sub(path_size(&source));
+                dialog.refresh_output(&formats);
             }
         }
         if !ui.is_dialog_open("compress-dialog") {
@@ -620,8 +723,36 @@ impl XApp {
             }
             return;
         };
-        let output = ensure_extension(dialog.output.trim(), &format.extension);
+        let mut output = paths::input(dialog.output.trim());
+        if output.file_name().is_none() {
+            if let Some(dialog) = self.compress_dialog.as_mut() {
+                dialog.error = Some(t!("compress-invalid-output").to_string());
+            }
+            return;
+        }
+        if output.exists() && output.is_dir() {
+            if let Some(dialog) = self.compress_dialog.as_mut() {
+                dialog.error = Some(t!("compress-output-is-folder").to_string());
+            }
+            return;
+        }
+        output.set_extension(&format.extension);
+        if output.exists() && output.is_dir() {
+            if let Some(dialog) = self.compress_dialog.as_mut() {
+                dialog.error = Some(t!("compress-output-is-folder").to_string());
+            }
+            return;
+        }
         let sources = dialog.sources.clone();
+        if sources
+            .iter()
+            .any(|source| paths::absolute(source) == output)
+        {
+            if let Some(dialog) = self.compress_dialog.as_mut() {
+                dialog.error = Some(t!("compress-output-is-source").to_string());
+            }
+            return;
+        }
         let method = dialog.method(&formats);
         let level = dialog.level;
         let password =
@@ -1195,15 +1326,6 @@ impl XApp {
     }
 }
 
-pub(super) fn add_sources(dialog: &mut CompressDialog, paths: impl Iterator<Item = PathBuf>) {
-    for path in paths {
-        if !dialog.sources.contains(&path) {
-            dialog.sources_size = dialog.sources_size.saturating_add(path_size(&path));
-            dialog.sources.push(path);
-        }
-    }
-}
-
 fn path_size(path: &Path) -> u64 {
     let Ok(metadata) = std::fs::symlink_metadata(path) else {
         return 0;
@@ -1231,10 +1353,7 @@ fn with_directory(dialog: FileDialog, directory: Option<PathBuf>) -> FileDialog 
 }
 
 fn output_directory(dialog: &CompressDialog) -> Option<PathBuf> {
-    PathBuf::from(dialog.output.trim())
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .map(Path::to_owned)
+    paths::input(&dialog.output).parent().map(Path::to_owned)
 }
 
 /// Returns `path` with `extension`, replacing an existing one.
@@ -1248,57 +1367,14 @@ pub fn replace_extension(path: &str, extension: &str) -> String {
     path.display().to_string()
 }
 
-/// Adds `extension` when the path has none.
-#[must_use]
-pub fn ensure_extension(path: &str, extension: &str) -> PathBuf {
-    let mut path = PathBuf::from(path);
-    if path.extension().is_none() && !extension.is_empty() {
-        path.set_extension(extension);
-    }
-    path
-}
-
-/// Returns a default archive name for a format extension.
-#[must_use]
-pub fn default_archive_name(extension: &str) -> String {
-    format!("archive.{extension}")
-}
-
-/// Returns a default output path from the first source.
-#[must_use]
-pub fn default_output(sources: &[PathBuf], extension: &str) -> String {
-    let parent = sources
-        .first()
-        .and_then(|source| source.parent())
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .map(Path::to_owned)
-        .unwrap_or_else(|| PathBuf::from("."));
-    let stem = sources
-        .first()
-        .and_then(|source| source.file_stem())
-        .and_then(|stem| stem.to_str())
-        .filter(|stem| !stem.is_empty())
-        .unwrap_or("archive");
-    parent
-        .join(format!("{stem}.{extension}"))
-        .display()
-        .to_string()
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{ensure_extension, replace_extension};
+    use super::replace_extension;
 
     #[test]
-    fn extensions_are_replaced_or_added() {
+    fn format_changes_replace_the_extension() {
         assert_eq!(replace_extension("photo.zip", "7z"), "photo.7z");
-        assert_eq!(
-            ensure_extension("notes", "zip"),
-            std::path::PathBuf::from("notes.zip")
-        );
-        assert_eq!(
-            ensure_extension("notes.tar", "zip"),
-            std::path::PathBuf::from("notes.tar")
-        );
+        assert_eq!(replace_extension("notes", "zip"), "notes.zip");
+        assert_eq!(replace_extension("notes.tar", "zip"), "notes.zip");
     }
 }

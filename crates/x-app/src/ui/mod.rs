@@ -8,6 +8,7 @@ mod flow_tests;
 mod format;
 mod i18n;
 mod job;
+mod paths;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -227,7 +228,6 @@ impl XApp {
             archive,
             preview,
             std::iter::once(name.clone()).collect(),
-            false,
             OverwriteSetting::Replace,
             false,
             Some(target),
@@ -267,19 +267,6 @@ impl XApp {
         if let Some(path) = self.archive.as_ref().map(|archive| archive.path.clone()) {
             self.start_load(path, ui);
         }
-    }
-
-    fn format_extension(&self) -> String {
-        self.formats
-            .iter()
-            .find(|format| {
-                format
-                    .id
-                    .as_str()
-                    .eq_ignore_ascii_case(&self.settings.archive.default_format)
-            })
-            .or_else(|| self.formats.first())
-            .map_or_else(|| String::from("zip"), |format| format.extension.clone())
     }
 
     fn open_archive_dialog(&mut self, ui: &mut Ui<'_>) {
@@ -326,19 +313,30 @@ impl XApp {
             self.set_error(t!("error-no-format").to_string());
             return;
         }
-        let extension = self.format_extension();
-        let output = if sources.is_empty() {
-            dialogs::default_archive_name(&extension)
-        } else {
-            dialogs::default_output(&sources, &extension)
-        };
+        let fallback = self.default_working_directory();
         self.compress_dialog = Some(CompressDialog::new(
             &self.settings,
             &self.formats,
             sources,
-            output,
+            fallback,
         ));
         self.dialogs.compress_open = false;
+    }
+
+    fn default_working_directory(&self) -> PathBuf {
+        self.archive
+            .as_ref()
+            .map(|archive| paths::archive_folder(&archive.path))
+            .or_else(|| {
+                self.settings
+                    .ui
+                    .recent_archives
+                    .first()
+                    .map(PathBuf::from)
+                    .map(|path| paths::archive_folder(&path))
+            })
+            .or_else(paths::home_directory)
+            .unwrap_or_else(|| paths::absolute(Path::new(".")))
     }
 
     fn open_extract_dialog(&mut self, _ui: &mut Ui<'_>) {
@@ -349,15 +347,11 @@ impl XApp {
             self.set_error(t!("extract-no-archive").to_string());
             return;
         };
-        let destination = archive
-            .path
-            .parent()
-            .filter(|path| !path.as_os_str().is_empty())
-            .map_or_else(|| String::from("."), |path| path.display().to_string());
+        let destination = paths::archive_folder(&archive.path);
         self.extract_dialog = Some(ExtractDialog::new(
             &self.settings,
             self.selected.clone(),
-            destination,
+            destination.display().to_string(),
         ));
         self.dialogs.extract_open = false;
     }
@@ -370,17 +364,27 @@ impl XApp {
             self.set_error(t!("extract-no-archive").to_string());
             return;
         };
-        let destination = archive
-            .path
-            .parent()
-            .filter(|path| !path.as_os_str().is_empty())
-            .map_or_else(|| PathBuf::from("."), Path::to_owned);
+        let destination = paths::archive_folder(&archive.path);
+        let destination = if smart {
+            match archive::smart_destination(
+                &archive,
+                &destination,
+                x_archive::CollisionPolicy::AutoRename,
+            ) {
+                Ok(destination) => destination,
+                Err(error) => {
+                    self.set_error(error.to_string());
+                    return;
+                }
+            }
+        } else {
+            destination
+        };
         self.start_extract_request(
             ui,
             archive,
             destination,
             self.selected.clone(),
-            smart,
             self.settings.extraction.overwrite,
             self.settings.extraction.restore_metadata,
             None,
@@ -396,11 +400,7 @@ impl XApp {
             self.set_error(t!("extract-no-archive").to_string());
             return;
         };
-        let parent = archive
-            .path
-            .parent()
-            .filter(|path| !path.as_os_str().is_empty())
-            .map_or_else(|| PathBuf::from("."), Path::to_owned);
+        let parent = paths::archive_folder(&archive.path);
         let stem = archive
             .path
             .file_stem()
@@ -427,7 +427,6 @@ impl XApp {
             archive,
             destination,
             self.selected.clone(),
-            false,
             self.settings.extraction.overwrite,
             self.settings.extraction.restore_metadata,
             None,
@@ -442,7 +441,6 @@ impl XApp {
         archive: archive::LoadedArchive,
         destination: PathBuf,
         selected: BTreeSet<String>,
-        smart: bool,
         overwrite: OverwriteSetting,
         restore_metadata: bool,
         open_after: Option<PathBuf>,
@@ -452,26 +450,11 @@ impl XApp {
             return;
         }
         logging::info(format_args!(
-            "gui extract {} to {} (smart={smart}, selected={}, overwrite={overwrite:?}, metadata={restore_metadata})",
+            "gui extract {} to {} (selected={}, overwrite={overwrite:?}, metadata={restore_metadata})",
             archive.path.display(),
             destination.display(),
             selected.len()
         ));
-        let destination = if smart {
-            match archive::smart_destination(
-                &archive,
-                &destination,
-                x_archive::CollisionPolicy::AutoRename,
-            ) {
-                Ok(destination) => destination,
-                Err(error) => {
-                    self.set_error(error.to_string());
-                    return;
-                }
-            }
-        } else {
-            destination
-        };
         let settings = self.settings.clone();
         let source = archive.path.clone();
         let delete_source = delete_after.then_some(source);
@@ -833,7 +816,7 @@ impl XApp {
             return;
         }
         if let Some(dialog) = self.compress_dialog.as_mut() {
-            dialogs::add_sources(dialog, dropped.into_iter());
+            dialog.add_sources(&self.formats, dropped.into_iter());
             return;
         }
         if self.dialog_active() {
@@ -1128,12 +1111,15 @@ mod visual_tests {
                 ));
             }
             Ok("compress") => {
-                app.compress_dialog = Some(super::dialogs::CompressDialog::new(
+                let mut dialog = super::dialogs::CompressDialog::new(
                     &app.settings,
                     &app.formats,
                     vec![std::path::PathBuf::from("/tmp/opencode/x-test/src")],
-                    String::from("/tmp/opencode/x-test/archive.zip"),
-                ));
+                    std::path::PathBuf::from("/tmp/opencode/x-test"),
+                );
+                dialog.output = String::from("/tmp/opencode/x-test/archive.zip");
+                dialog.output_is_auto = false;
+                app.compress_dialog = Some(dialog);
             }
             Ok("settings") => {
                 app.settings_open = true;

@@ -407,6 +407,142 @@ fn smart_extract_creates_a_named_folder_for_multiple_roots() {
 }
 
 #[test]
+fn compress_dialog_keeps_an_automatic_output_beside_new_sources() {
+    let _guard = flow_lock();
+    let root = temp_root("compress-path");
+    let source = root.join("photos");
+    std::fs::create_dir_all(&source).expect("source");
+    let app = setup_app(None);
+
+    let mut dialog =
+        super::dialogs::CompressDialog::new(&settings(), &app.formats, Vec::new(), root.clone());
+    assert_eq!(
+        PathBuf::from(&dialog.output),
+        root.join("archive.zip"),
+        "an empty dialog starts in its fallback folder"
+    );
+
+    dialog.add_sources(&app.formats, std::iter::once(source));
+    assert_eq!(
+        PathBuf::from(&dialog.output),
+        root.join("photos.zip"),
+        "adding a source moves an untouched output next to it"
+    );
+
+    let seven_zip = app
+        .formats
+        .iter()
+        .position(|format| format.id.as_str() == "7z")
+        .expect("7z format");
+    dialog.format_index = seven_zip;
+    dialog.refresh_output(&app.formats);
+    assert_eq!(
+        PathBuf::from(&dialog.output),
+        root.join("photos.7z"),
+        "changing format updates an untouched output"
+    );
+
+    dialog.output_is_auto = false;
+    dialog.output = root.join("custom.zip").display().to_string();
+    dialog.add_sources(&app.formats, std::iter::once(root.join("photos")));
+    assert_eq!(
+        PathBuf::from(&dialog.output),
+        root.join("custom.zip"),
+        "a manually chosen output stays put"
+    );
+    std::fs::remove_dir_all(root).expect("cleanup");
+}
+
+#[test]
+fn dropping_a_folder_opens_the_compress_dialog_next_to_it() {
+    let _guard = flow_lock();
+    let root = temp_root("drop-folder");
+    let source = root.join("photos");
+    write_tree(&source);
+    let (mut context, mut target) = target();
+    let mut app = setup_app(None);
+    app.started = true;
+    context.frame(&mut target, &mut app);
+
+    context.input.dropped = vec![source];
+    context.frame(&mut target, &mut app);
+    context.input.dropped.clear();
+
+    let dialog = app
+        .compress_dialog
+        .as_ref()
+        .expect("dropping a folder should open the compress dialog");
+    assert_eq!(PathBuf::from(&dialog.output), root.join("photos.zip"));
+    std::fs::remove_dir_all(root).expect("cleanup");
+}
+
+#[test]
+fn smart_extract_opens_the_resolved_destination_folder() {
+    let _guard = flow_lock();
+    let root = temp_root("extract-open-path");
+    let source = root.join("source");
+    write_tree(&source);
+    let archive_path = root.join("sample.7z");
+    {
+        let progress: ProgressSink = Arc::new(NoopProgressReporter);
+        let settings = settings();
+        let options = archive::create_options(&settings, progress, CancellationToken::new());
+        archive::create_archive(
+            vec![source.join("hello.txt"), source.join("docs")],
+            archive_path.clone(),
+            ArchiveFormatId::new("7z"),
+            CreateOptions::default(),
+            false,
+            &options,
+        )
+        .expect("archive should be created");
+    }
+    let loaded = {
+        let progress: ProgressSink = Arc::new(NoopProgressReporter);
+        let settings = settings();
+        let options = archive::options(
+            &settings,
+            progress,
+            CancellationToken::new(),
+            Arc::new(NoPasswordProvider),
+        );
+        archive::load_archive(archive_path, &options).expect("archive should load")
+    };
+    let (mut context, mut target) = target();
+    let mut app = setup_app(None);
+    app.archive = Some(loaded);
+    app.expanded.insert(String::new());
+    app.started = true;
+    context.frame(&mut target, &mut app);
+    context.frame(&mut target, &mut app);
+
+    click(&mut context, &mut target, &mut app, "Extract");
+    context.frame(&mut target, &mut app);
+    let destination = root.join("out");
+    {
+        let dialog = app.extract_dialog.as_mut().expect("extract dialog");
+        dialog.destination = destination.display().to_string();
+        dialog.smart = true;
+        dialog.open_after = true;
+    }
+    context.frame(&mut target, &mut app);
+    click(&mut context, &mut target, &mut app, "Extract");
+
+    let job = app.job.as_mut().expect("extraction should start");
+    assert_eq!(
+        job.open_after,
+        Some(destination.join("sample")),
+        "Open destination must use the smart subfolder, not its parent"
+    );
+    job.open_after = None;
+    job.cancel();
+    wait_until(&mut context, &mut target, &mut app, "cancelled", |app| {
+        app.job.is_none()
+    });
+    std::fs::remove_dir_all(root).expect("cleanup");
+}
+
+#[test]
 fn encrypted_archive_asks_for_the_password_and_opens() {
     let _guard = flow_lock();
     let root = temp_root("password");

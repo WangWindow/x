@@ -20,9 +20,32 @@ archive, or drop them into the compress dialog to add them to the source list.
 Dropping several archives opens the first one; archives are opened one at a
 time.
 
+File drops require an X11 window. The window library used by the desktop
+interface does not receive dropped files on native Wayland, so start x through
+XWayland when the compositor bridges drag and drop between Wayland and X11
+applications:
+
+```bash
+WINIT_UNIX_BACKEND=x11 x
+```
+
 Double-click a file entry, or select it and press Enter, to extract that entry to
 `$XDG_CACHE_HOME/x/preview` and open it with the default application. The table's
 context menu can extract, copy full names, and open the archive location.
+
+## Extraction and compression paths
+
+Both dialogs show absolute paths. A leading `~` and relative paths are accepted
+and expanded when the dialog opens or the operation starts.
+
+The extract dialog applies smart extraction to the chosen destination and shows
+the folder that will actually receive the files. **Open the destination when
+finished** opens that resolved folder, including a subfolder added by smart
+extraction.
+
+A new archive starts beside its first source and follows the source list until
+you edit the archive path. Changing the format updates the extension, and an
+automatic name avoids replacing the source or an existing archive.
 
 ## Keyboard shortcuts
 
