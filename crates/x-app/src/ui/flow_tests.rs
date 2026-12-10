@@ -189,6 +189,65 @@ fn extract_dialog_runs_a_job_and_writes_files() {
 }
 
 #[test]
+fn extract_dialog_renames_a_conflicting_root() {
+    let _guard = flow_lock();
+    let root = temp_root("extract-rename");
+    let archive_path = create_archive(&root, None);
+    let loaded = {
+        let progress: ProgressSink = Arc::new(NoopProgressReporter);
+        let settings = settings();
+        let options = archive::options(
+            &settings,
+            progress,
+            CancellationToken::new(),
+            Arc::new(NoPasswordProvider),
+        );
+        archive::load_archive(archive_path, &options).expect("archive should load")
+    };
+    let (mut context, mut target) = target();
+    let mut app = setup_app(None);
+    app.archive = Some(loaded);
+    app.expanded.insert(String::new());
+    app.started = true;
+    context.frame(&mut target, &mut app);
+    context.frame(&mut target, &mut app);
+
+    let destination = root.join("out");
+    for attempt in 0..2 {
+        click(&mut context, &mut target, &mut app, "Extract");
+        context.frame(&mut target, &mut app);
+        {
+            let dialog = app.extract_dialog.as_mut().expect("extract dialog");
+            dialog.destination = destination.display().to_string();
+            dialog.smart = true;
+            dialog.overwrite = crate::settings::OverwriteSetting::Rename;
+            dialog.open_after = attempt == 1;
+        }
+        context.frame(&mut target, &mut app);
+        click(&mut context, &mut target, &mut app, "Extract");
+        if attempt == 1 {
+            let job = app.job.as_mut().expect("second extraction");
+            assert_eq!(job.open_after, Some(destination.join("source_1")));
+            job.open_after = None;
+        }
+        wait_until(&mut context, &mut target, &mut app, "extraction", |app| {
+            app.job.is_none()
+        });
+    }
+
+    assert_eq!(
+        std::fs::read_to_string(destination.join("source/hello.txt")).expect("first extraction"),
+        "hello x\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(destination.join("source_1/hello.txt"))
+            .expect("renamed extraction"),
+        "hello x\n"
+    );
+    std::fs::remove_dir_all(root).expect("cleanup");
+}
+
+#[test]
 fn compress_dialog_creates_an_archive() {
     let _guard = flow_lock();
     let root = temp_root("compress");

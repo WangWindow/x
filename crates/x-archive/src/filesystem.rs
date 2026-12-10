@@ -151,6 +151,8 @@ pub enum OverwritePolicy {
     Replace,
     /// Leave an existing path untouched.
     Skip,
+    /// Auto-rename conflicting files and top-level folders with a numbered suffix.
+    Rename,
 }
 
 /// A seekable output file that is published by an atomic rename.
@@ -344,6 +346,10 @@ pub struct FileSystemSink {
     destination: PathBuf,
     overwrite: OverwritePolicy,
     policy: ExtractionPolicy,
+    /// Renamed directories and files, keyed by their original archive name.
+    renames: Vec<(String, String)>,
+    /// Top-level names already established, so later children do not rename them again.
+    established_top_level: HashSet<String>,
     pending_file: Option<PendingFile>,
     pending_directory: Option<PathBuf>,
 }
@@ -355,6 +361,8 @@ impl FileSystemSink {
             destination: destination.into(),
             overwrite: OverwritePolicy::default(),
             policy: ExtractionPolicy::default(),
+            renames: Vec::new(),
+            established_top_level: HashSet::new(),
             pending_file: None,
             pending_directory: None,
         }
@@ -381,12 +389,76 @@ impl FileSystemSink {
         Ok(())
     }
 
-    fn path_for(&self, name: &EntryName) -> PathBuf {
+    fn path_for(&self, name: &str) -> PathBuf {
         let mut path = self.destination.clone();
-        for component in name.components() {
+        for component in name.split('/') {
             path.push(component);
         }
         path
+    }
+
+    /// Applies the longest matching directory or file rename to an archive name.
+    fn mapped_name(&self, name: &str) -> String {
+        let mut best: Option<&(String, String)> = None;
+        for rename in &self.renames {
+            let from = &rename.0;
+            let matches = name == from
+                || name
+                    .strip_prefix(from)
+                    .is_some_and(|rest| rest.starts_with('/'));
+            if matches && best.is_none_or(|best| from.len() > best.0.len()) {
+                best = Some(rename);
+            }
+        }
+        best.map_or_else(
+            || name.to_owned(),
+            |(from, to)| format!("{to}{}", &name[from.len()..]),
+        )
+    }
+
+    /// Returns `name` or the first numbered variant that is free on disk.
+    fn unique_name(&self, name: &str, directory: bool) -> String {
+        if !path_exists(&self.path_for(name)) {
+            return name.to_owned();
+        }
+        for index in 1..10_000 {
+            let candidate = numbered_name(name, index, directory);
+            if !path_exists(&self.path_for(&candidate)) {
+                return candidate;
+            }
+        }
+        name.to_owned()
+    }
+
+    fn record_rename(&mut self, original: &str, mapped: &str) {
+        if original == mapped {
+            return;
+        }
+        self.renames.retain(|(from, _)| from != original);
+        self.renames.push((original.to_owned(), mapped.to_owned()));
+    }
+
+    /// Renames a conflicting top-level folder before its children are written.
+    fn map_top_level_parent(&mut self, entry: &ArchiveEntry) {
+        if self.overwrite != OverwritePolicy::Rename {
+            return;
+        }
+        let name = entry.name.as_str();
+        let Some((first, _)) = name.split_once('/') else {
+            return;
+        };
+        if !self.established_top_level.insert(first.to_owned()) {
+            return;
+        }
+        if self.renames.iter().any(|(from, _)| from == first) {
+            return;
+        }
+        if !path_exists(&self.path_for(first)) {
+            return;
+        }
+        let mapped = self.mapped_name(first);
+        let renamed = self.unique_name(&mapped, true);
+        self.record_rename(first, &renamed);
     }
 
     fn cleanup_pending_file(&mut self) {
@@ -414,11 +486,12 @@ impl EntrySink for FileSystemSink {
     ) -> ArchiveResult<EntrySinkDecision<'a>> {
         self.ensure_idle()?;
         context.validate_entry(entry)?;
-        let destination = self.path_for(&entry.name);
+        self.map_top_level_parent(entry);
+        let mapped = self.mapped_name(entry.name.as_str());
+        let mut destination = self.path_for(&mapped);
         match entry.kind {
             EntryKind::File => {
-                let parent = destination.parent().unwrap_or_else(|| Path::new("."));
-                ensure_directory_tree(parent)?;
+                ensure_directory_tree(destination.parent().unwrap_or_else(|| Path::new(".")))?;
                 if path_exists(&destination) {
                     match self.overwrite {
                         OverwritePolicy::Error => {
@@ -433,8 +506,17 @@ impl EntrySink for FileSystemSink {
                                 )));
                             }
                         }
+                        OverwritePolicy::Rename => {
+                            let renamed = self.unique_name(&mapped, false);
+                            self.record_rename(entry.name.as_str(), &renamed);
+                            destination = self.path_for(&renamed);
+                            ensure_directory_tree(
+                                destination.parent().unwrap_or_else(|| Path::new(".")),
+                            )?;
+                        }
                     }
                 }
+                let parent = destination.parent().unwrap_or_else(|| Path::new("."));
                 let (temporary, file) = create_temporary_file(parent, destination.file_name())?;
                 self.pending_file = Some(PendingFile {
                     temporary,
@@ -443,6 +525,27 @@ impl EntrySink for FileSystemSink {
                 Ok(EntrySinkDecision::Write(Box::new(file)))
             }
             EntryKind::Directory => {
+                let top_level = !entry.name.as_str().contains('/');
+                if top_level {
+                    self.established_top_level
+                        .insert(entry.name.as_str().to_owned());
+                }
+                let already_renamed = self
+                    .renames
+                    .iter()
+                    .any(|(from, _)| from == entry.name.as_str());
+                if self.overwrite == OverwritePolicy::Rename
+                    && !already_renamed
+                    && path_exists(&destination)
+                {
+                    let is_directory =
+                        fs::symlink_metadata(&destination).is_ok_and(|metadata| metadata.is_dir());
+                    if top_level || !is_directory {
+                        let renamed = self.unique_name(&mapped, true);
+                        self.record_rename(entry.name.as_str(), &renamed);
+                        destination = self.path_for(&renamed);
+                    }
+                }
                 ensure_directory_entry(&destination, self.overwrite)?;
                 self.pending_directory = Some(destination);
                 Ok(EntrySinkDecision::MetadataOnly)
@@ -454,10 +557,16 @@ impl EntrySink for FileSystemSink {
                         entry.name
                     )));
                 }
+                if self.overwrite == OverwritePolicy::Rename && path_exists(&destination) {
+                    let renamed = self.unique_name(&mapped, false);
+                    self.record_rename(entry.name.as_str(), &renamed);
+                    destination = self.path_for(&renamed);
+                }
                 let target = entry.link_target.as_deref().ok_or_else(|| {
                     ArchiveError::InvalidInput("symbolic link has no target".to_owned())
                 })?;
                 let target = EntryName::parse(target)?;
+                let target = self.mapped_name(target.as_str());
                 prepare_link_destination(&destination, self.overwrite)?;
                 ensure_directory_tree(destination.parent().unwrap_or_else(|| Path::new(".")))?;
                 #[cfg(unix)]
@@ -475,11 +584,17 @@ impl EntrySink for FileSystemSink {
                         entry.name
                     )));
                 }
+                if self.overwrite == OverwritePolicy::Rename && path_exists(&destination) {
+                    let renamed = self.unique_name(&mapped, false);
+                    self.record_rename(entry.name.as_str(), &renamed);
+                    destination = self.path_for(&renamed);
+                }
                 let target = entry.link_target.as_deref().ok_or_else(|| {
                     ArchiveError::InvalidInput("hard link has no target".to_owned())
                 })?;
                 let target_name = EntryName::parse(target)?;
-                let target_path = self.path_for(&target_name);
+                let target_mapped = self.mapped_name(target_name.as_str());
+                let target_path = self.path_for(&target_mapped);
                 prepare_link_destination(&destination, self.overwrite)?;
                 fs::hard_link(target_path, destination)?;
                 Ok(EntrySinkDecision::MetadataOnly)
@@ -649,6 +764,13 @@ fn ensure_directory_entry(path: &Path, overwrite: OverwritePolicy) -> ArchiveRes
         Ok(metadata) => match overwrite {
             OverwritePolicy::Error => Err(existing_path_error(path)),
             OverwritePolicy::Skip => Ok(()),
+            OverwritePolicy::Rename => {
+                if metadata.is_dir() {
+                    Ok(())
+                } else {
+                    Err(existing_path_error(path))
+                }
+            }
             OverwritePolicy::Replace => {
                 if metadata.is_dir() {
                     return Err(ArchiveError::PolicyViolation(format!(
@@ -675,7 +797,7 @@ fn prepare_link_destination(path: &Path, overwrite: OverwritePolicy) -> ArchiveR
             "link destination already exists and cannot be selected: {}",
             path.display()
         ))),
-        OverwritePolicy::Replace => {
+        OverwritePolicy::Rename | OverwritePolicy::Replace => {
             let metadata = fs::symlink_metadata(path)?;
             if metadata.is_dir() {
                 return Err(ArchiveError::PolicyViolation(format!(
@@ -711,6 +833,30 @@ fn apply_metadata(
 
 fn path_exists(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok()
+}
+
+fn numbered_name(name: &str, index: u32, directory: bool) -> String {
+    let (parent, file_name) = name.rsplit_once('/').unwrap_or(("", name));
+    let numbered = if directory {
+        format!("{file_name}_{index}")
+    } else {
+        let path = Path::new(file_name);
+        match (path.file_stem(), path.extension()) {
+            (Some(stem), Some(extension)) if !stem.is_empty() && !extension.is_empty() => {
+                format!(
+                    "{}_{index}.{}",
+                    stem.to_string_lossy(),
+                    extension.to_string_lossy()
+                )
+            }
+            _ => format!("{file_name}_{index}"),
+        }
+    };
+    if parent.is_empty() {
+        numbered
+    } else {
+        format!("{parent}/{numbered}")
+    }
 }
 
 fn existing_path_error(path: &Path) -> ArchiveError {
@@ -793,11 +939,17 @@ fn canonicalize_or_append(path: &Path) -> ArchiveResult<PathBuf> {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::io::Read as _;
+    use std::io::{Read as _, Write as _};
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use super::{FileSystemSource, FileVolumeProvider, resolve_split_archive_path};
-    use format7z::{EntrySource, OperationContext, VolumeProvider};
+    use super::{
+        FileSystemSink, FileSystemSource, FileVolumeProvider, OverwritePolicy,
+        resolve_split_archive_path,
+    };
+    use format7z::{
+        ArchiveEntry, EntryId, EntryKind, EntryName, EntryOutcome, EntrySink, EntrySinkDecision,
+        EntrySource, OperationContext, VolumeProvider,
+    };
 
     fn temp_root(label: &str) -> std::path::PathBuf {
         let nanos = SystemTime::now()
@@ -894,6 +1046,116 @@ mod tests {
             .expect("volume should be readable");
         assert_eq!(content, "volume");
         assert!(provider.open_volume("../data.z01").is_err());
+
+        fs::remove_dir_all(root).expect("test root should be removed");
+    }
+
+    #[test]
+    fn rename_policy_renames_the_root_and_conflicting_files() {
+        let root = temp_root("rename-policy");
+        fs::create_dir_all(root.join("xxx")).expect("existing root");
+        fs::write(root.join("xxx/old.txt"), b"old").expect("existing file");
+        fs::write(root.join("file.txt"), b"old").expect("existing loose file");
+
+        let context = OperationContext::new();
+        let mut sink = FileSystemSink::new(&root).with_overwrite(OverwritePolicy::Rename);
+
+        let directory = ArchiveEntry::new(
+            EntryId::new(1),
+            EntryName::new("xxx").expect("directory name"),
+            EntryKind::Directory,
+        );
+        assert!(matches!(
+            sink.begin(&directory, &context).expect("directory begin"),
+            EntrySinkDecision::MetadataOnly
+        ));
+        sink.finish(&directory, EntryOutcome::Written { bytes: 0 }, &context)
+            .expect("directory finish");
+
+        let nested = ArchiveEntry::file(
+            EntryId::new(2),
+            EntryName::new("xxx/new.txt").expect("nested name"),
+            Some(3),
+        );
+        {
+            let EntrySinkDecision::Write(mut writer) =
+                sink.begin(&nested, &context).expect("nested begin")
+            else {
+                panic!("nested file should receive a writer");
+            };
+            writer.write_all(b"new").expect("nested content");
+        }
+        sink.finish(&nested, EntryOutcome::Written { bytes: 3 }, &context)
+            .expect("nested finish");
+
+        let loose = ArchiveEntry::file(
+            EntryId::new(3),
+            EntryName::new("file.txt").expect("loose name"),
+            Some(3),
+        );
+        {
+            let EntrySinkDecision::Write(mut writer) =
+                sink.begin(&loose, &context).expect("loose begin")
+            else {
+                panic!("loose file should receive a writer");
+            };
+            writer.write_all(b"new").expect("loose content");
+        }
+        sink.finish(&loose, EntryOutcome::Written { bytes: 3 }, &context)
+            .expect("loose finish");
+
+        assert_eq!(
+            fs::read(root.join("xxx/old.txt")).expect("existing root stays"),
+            b"old"
+        );
+        assert_eq!(
+            fs::read(root.join("xxx_1/new.txt")).expect("nested file is renamed"),
+            b"new"
+        );
+        assert_eq!(
+            fs::read(root.join("file_1.txt")).expect("loose file is renamed"),
+            b"new"
+        );
+        assert_eq!(
+            fs::read(root.join("file.txt")).expect("existing loose file stays"),
+            b"old"
+        );
+
+        fs::remove_dir_all(root).expect("test root should be removed");
+    }
+
+    #[test]
+    fn rename_policy_renames_an_implicit_top_level_folder() {
+        let root = temp_root("rename-implicit");
+        fs::create_dir_all(root.join("yyy")).expect("existing root");
+        fs::write(root.join("yyy/old.txt"), b"old").expect("existing file");
+
+        let context = OperationContext::new();
+        let mut sink = FileSystemSink::new(&root).with_overwrite(OverwritePolicy::Rename);
+        let entry = ArchiveEntry::file(
+            EntryId::new(1),
+            EntryName::new("yyy/new.txt").expect("file name"),
+            Some(3),
+        );
+        {
+            let EntrySinkDecision::Write(mut writer) =
+                sink.begin(&entry, &context).expect("file begin")
+            else {
+                panic!("file should receive a writer");
+            };
+            writer.write_all(b"new").expect("file content");
+        }
+        sink.finish(&entry, EntryOutcome::Written { bytes: 3 }, &context)
+            .expect("file finish");
+
+        assert_eq!(
+            fs::read(root.join("yyy_1/new.txt")).expect("implicit root is renamed"),
+            b"new"
+        );
+        assert_eq!(
+            fs::read(root.join("yyy/old.txt")).expect("existing root stays"),
+            b"old"
+        );
 
         fs::remove_dir_all(root).expect("test root should be removed");
     }

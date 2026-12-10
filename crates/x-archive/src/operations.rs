@@ -17,7 +17,7 @@ use crate::filesystem::{
     resolve_split_archive_path, validate_output_path,
 };
 use crate::policy::ExtractionPolicy;
-use crate::smart_extract::{CollisionPolicy, plan_smart_destination_with_policy};
+use crate::smart_extract::{CollisionPolicy, smart_destination_name};
 
 /// The progress sink shared by one archive operation.
 pub type ProgressSink = Arc<dyn ProgressReporter + Send + Sync>;
@@ -291,17 +291,142 @@ pub fn smart_destination(
     policy: CollisionPolicy,
 ) -> ArchiveResult<PathBuf> {
     let existing = existing_names(base)?;
-    let plan = plan_smart_destination_with_policy(
+    let name = smart_destination_name(
         &archive_stem(&archive.path),
         &archive.entries,
         &existing,
         policy,
     )?;
-    if plan.destination_name.is_empty() {
+    if name.is_empty() {
         Ok(base.to_owned())
     } else {
-        Ok(base.join(plan.destination_name))
+        Ok(base.join(name))
     }
+}
+
+/// Where extracted entries will be written.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ExtractLayout {
+    /// Folder passed to the extraction sink.
+    pub destination: PathBuf,
+    /// Folder that receives the archive's visible root.
+    pub root: PathBuf,
+}
+
+/// Resolves the extraction base and the folder that actually receives the files.
+///
+/// Smart extraction may add an archive-name folder. A single top-level
+/// directory is preserved, and `rename` appends `_1`, `_2`, ... when that
+/// directory already exists.
+pub fn plan_extract_layout(
+    archive: &LoadedArchive,
+    selected: &BTreeSet<String>,
+    base: &Path,
+    smart: bool,
+    rename: bool,
+) -> ArchiveResult<ExtractLayout> {
+    let base = base.to_owned();
+    let included = archive
+        .entries
+        .iter()
+        .filter(|entry| selection_includes(entry.name.as_str(), selected))
+        .collect::<Vec<_>>();
+    if included.is_empty() {
+        return Ok(ExtractLayout {
+            destination: base.clone(),
+            root: base,
+        });
+    }
+    let single_directory = single_top_level_directory(&included);
+    if smart {
+        if let Some(top_level) = &single_directory {
+            let root = unique_root(base.join(top_level), rename);
+            return Ok(ExtractLayout {
+                destination: base,
+                root,
+            });
+        }
+        let existing = existing_names(&base)?;
+        let owned: Vec<ArchiveEntry>;
+        let entries: &[ArchiveEntry] = if selected.is_empty() {
+            &archive.entries
+        } else {
+            owned = included.iter().map(|entry| (**entry).clone()).collect();
+            &owned
+        };
+        let name = smart_destination_name(
+            &archive_stem(&archive.path),
+            entries,
+            &existing,
+            CollisionPolicy::AutoRename,
+        )?;
+        if name.is_empty() {
+            return Ok(ExtractLayout {
+                destination: base.clone(),
+                root: base,
+            });
+        }
+        let root = base.join(name);
+        return Ok(ExtractLayout {
+            destination: root.clone(),
+            root,
+        });
+    }
+    if let Some(top_level) = single_directory {
+        let root = unique_root(base.join(top_level), rename);
+        return Ok(ExtractLayout {
+            destination: base,
+            root,
+        });
+    }
+    Ok(ExtractLayout {
+        destination: base.clone(),
+        root: base,
+    })
+}
+
+fn selection_includes(name: &str, selected: &BTreeSet<String>) -> bool {
+    selected.is_empty()
+        || selected.iter().any(|selected| {
+            same_or_descendant(name, selected) || same_or_descendant(selected, name)
+        })
+}
+
+fn single_top_level_directory(entries: &[&ArchiveEntry]) -> Option<String> {
+    let mut top_level: Option<&str> = None;
+    let mut has_directory = false;
+    for entry in entries {
+        let first = entry.name.as_str().split('/').next()?;
+        match top_level {
+            Some(existing) if existing != first => return None,
+            Some(_) => {}
+            None => top_level = Some(first),
+        }
+        if entry.kind == EntryKind::Directory || entry.name.as_str().contains('/') {
+            has_directory = true;
+        }
+    }
+    has_directory
+        .then(|| top_level.map(str::to_owned))
+        .flatten()
+}
+
+fn unique_root(candidate: PathBuf, rename: bool) -> PathBuf {
+    if !rename || fs::symlink_metadata(&candidate).is_err() {
+        return candidate;
+    }
+    let parent = candidate.parent().unwrap_or_else(|| Path::new("."));
+    let name = candidate
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| String::from("archive"));
+    for index in 1..10_000 {
+        let next = parent.join(format!("{name}_{index}"));
+        if fs::symlink_metadata(&next).is_err() {
+            return next;
+        }
+    }
+    candidate
 }
 
 /// Returns writable handlers and their provider-reported methods.
@@ -400,12 +525,7 @@ impl SelectionSink {
     }
 
     fn includes(&self, name: &str) -> bool {
-        if self.selected.is_empty() {
-            return true;
-        }
-        self.selected.iter().any(|selected| {
-            same_or_descendant(name, selected) || same_or_descendant(selected, name)
-        })
+        selection_includes(name, &self.selected)
     }
 
     fn finalize(&mut self) -> ArchiveResult<()> {
@@ -479,8 +599,29 @@ fn same_or_descendant(name: &str, parent: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_folder_map, same_or_descendant};
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::fs;
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use super::{LoadedArchive, build_folder_map, plan_extract_layout, same_or_descendant};
     use format7z::{ArchiveEntry, EntryId, EntryKind, EntryName};
+
+    fn temp_root(label: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock after epoch")
+            .as_nanos();
+        std::env::temp_dir().join(format!("x-layout-{label}-{}-{nanos}", std::process::id()))
+    }
+
+    fn archive(path: PathBuf, entries: Vec<ArchiveEntry>) -> LoadedArchive {
+        LoadedArchive {
+            path,
+            entries,
+            folders: BTreeMap::new(),
+        }
+    }
 
     #[test]
     fn directory_selection_respects_component_boundaries() {
@@ -509,5 +650,97 @@ mod tests {
             Some(&vec!["docs/guide".to_owned(), "docs/reference".to_owned()])
         );
         assert!(!folders.contains_key("docs/guide"));
+    }
+
+    #[test]
+    fn single_top_level_folder_renames_only_when_requested() {
+        let root = temp_root("single");
+        let base = root.join("out");
+        fs::create_dir_all(base.join("xxx")).expect("existing root");
+        let archive = archive(
+            root.join("archive.7z"),
+            vec![
+                ArchiveEntry::new(
+                    EntryId::new(1),
+                    EntryName::new("xxx").expect("directory name"),
+                    EntryKind::Directory,
+                ),
+                ArchiveEntry::file(
+                    EntryId::new(2),
+                    EntryName::new("xxx/a.txt").expect("file name"),
+                    Some(1),
+                ),
+            ],
+        );
+
+        let layout =
+            plan_extract_layout(&archive, &BTreeSet::new(), &base, true, true).expect("layout");
+        assert_eq!(layout.destination, base);
+        assert_eq!(layout.root, base.join("xxx_1"));
+
+        let layout =
+            plan_extract_layout(&archive, &BTreeSet::new(), &base, true, false).expect("layout");
+        assert_eq!(layout.root, base.join("xxx"));
+
+        fs::remove_dir_all(root).expect("cleanup");
+    }
+
+    #[test]
+    fn smart_multiple_roots_use_a_numbered_archive_folder() {
+        let root = temp_root("multiple");
+        let base = root.join("out");
+        fs::create_dir_all(base.join("archive")).expect("existing folder");
+        fs::create_dir_all(base.join("archive_1")).expect("second existing folder");
+        let archive = archive(
+            root.join("archive.7z"),
+            vec![
+                ArchiveEntry::file(
+                    EntryId::new(1),
+                    EntryName::new("a.txt").expect("file name"),
+                    Some(1),
+                ),
+                ArchiveEntry::file(
+                    EntryId::new(2),
+                    EntryName::new("b.txt").expect("file name"),
+                    Some(1),
+                ),
+            ],
+        );
+
+        let layout =
+            plan_extract_layout(&archive, &BTreeSet::new(), &base, true, false).expect("layout");
+        assert_eq!(layout.destination, base.join("archive_2"));
+        assert_eq!(layout.root, base.join("archive_2"));
+
+        fs::remove_dir_all(root).expect("cleanup");
+    }
+
+    #[test]
+    fn layout_follows_the_selected_entries() {
+        let root = temp_root("selected");
+        fs::create_dir_all(&root).expect("test root");
+        let base = root.join("out");
+        let archive = archive(
+            root.join("archive.7z"),
+            vec![
+                ArchiveEntry::file(
+                    EntryId::new(1),
+                    EntryName::new("foo/a.txt").expect("file name"),
+                    Some(1),
+                ),
+                ArchiveEntry::file(
+                    EntryId::new(2),
+                    EntryName::new("bar/b.txt").expect("file name"),
+                    Some(1),
+                ),
+            ],
+        );
+        let selected = BTreeSet::from([String::from("foo/a.txt")]);
+
+        let layout = plan_extract_layout(&archive, &selected, &base, true, true).expect("layout");
+        assert_eq!(layout.destination, base);
+        assert_eq!(layout.root, base.join("foo"));
+
+        fs::remove_dir_all(root).expect("cleanup");
     }
 }

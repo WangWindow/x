@@ -364,28 +364,27 @@ impl XApp {
             self.set_error(t!("extract-no-archive").to_string());
             return;
         };
-        let destination = paths::archive_folder(&archive.path);
-        let destination = if smart {
-            match archive::smart_destination(
-                &archive,
-                &destination,
-                x_archive::CollisionPolicy::AutoRename,
-            ) {
-                Ok(destination) => destination,
-                Err(error) => {
-                    self.set_error(error.to_string());
-                    return;
-                }
+        let base = paths::archive_folder(&archive.path);
+        let overwrite = self.settings.extraction.overwrite;
+        let layout = match archive::plan_extract_layout(
+            &archive,
+            &self.selected,
+            &base,
+            smart,
+            overwrite == OverwriteSetting::Rename,
+        ) {
+            Ok(layout) => layout,
+            Err(error) => {
+                self.set_error(error.to_string());
+                return;
             }
-        } else {
-            destination
         };
         self.start_extract_request(
             ui,
             archive,
-            destination,
+            layout.destination,
             self.selected.clone(),
-            self.settings.extraction.overwrite,
+            overwrite,
             self.settings.extraction.restore_metadata,
             None,
             false,
@@ -408,10 +407,10 @@ impl XApp {
             .filter(|stem| !stem.is_empty())
             .unwrap_or("archive");
         let mut destination = parent.join(stem);
-        if destination.exists() {
-            for index in 2..10_000 {
-                let candidate = parent.join(format!("{stem} ({index})"));
-                if !candidate.exists() {
+        if std::fs::symlink_metadata(&destination).is_ok() {
+            for index in 1..10_000 {
+                let candidate = parent.join(format!("{stem}_{index}"));
+                if std::fs::symlink_metadata(&candidate).is_err() {
                     destination = candidate;
                     break;
                 }
@@ -1003,6 +1002,7 @@ fn overwrite_policy(setting: OverwriteSetting) -> x_archive::OverwritePolicy {
         OverwriteSetting::Error => x_archive::OverwritePolicy::Error,
         OverwriteSetting::Replace => x_archive::OverwritePolicy::Replace,
         OverwriteSetting::Skip => x_archive::OverwritePolicy::Skip,
+        OverwriteSetting::Rename => x_archive::OverwritePolicy::Rename,
     }
 }
 

@@ -107,6 +107,18 @@ impl ExistingNameSet for &[String] {
     }
 }
 
+/// Chooses only the smart destination name, without building every planned entry.
+pub(crate) fn smart_destination_name(
+    archive_stem: &str,
+    entries: &[ArchiveEntry],
+    existing_names: &dyn ExistingNameSet,
+    collision_policy: CollisionPolicy,
+) -> ArchiveResult<String> {
+    validate_entries(entries)?;
+    let stem = validate_stem(archive_stem)?;
+    choose_destination(&stem, entries, existing_names, collision_policy)
+}
+
 /// Builds the default smart-extraction plan.
 pub fn plan_smart_destination(
     archive_stem: &str,
@@ -278,13 +290,13 @@ fn free_suffix(stem: &str, existing_names: &dyn ExistingNameSet) -> String {
     if !existing_names.contains(stem) {
         return stem.to_owned();
     }
-    for suffix in 2..=u32::MAX {
-        let candidate = format!("{stem} ({suffix})");
+    for suffix in 1..=u32::MAX {
+        let candidate = format!("{stem}_{suffix}");
         if !existing_names.contains(&candidate) {
             return candidate;
         }
     }
-    format!("{stem} (2)")
+    format!("{stem}_1")
 }
 
 #[cfg(test)]
@@ -339,10 +351,10 @@ mod tests {
 
     #[test]
     fn existing_stem_gets_a_numbered_suffix() {
-        let existing = HashSet::from([String::from("archive"), String::from("archive (2)")]);
+        let existing = HashSet::from([String::from("archive"), String::from("archive_1")]);
         let plan = plan_smart_destination("archive", &[file("a.txt"), file("b.txt")], &existing)
             .expect("plan should succeed");
-        assert_eq!(plan.destination_name, "archive (3)");
+        assert_eq!(plan.destination_name, "archive_2");
     }
 
     #[test]

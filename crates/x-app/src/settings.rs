@@ -192,6 +192,8 @@ pub enum OverwriteSetting {
     Replace,
     /// Leave existing paths untouched.
     Skip,
+    /// Auto-rename conflicting files and top-level folders with a numbered suffix.
+    Rename,
 }
 
 /// Extraction safety settings.

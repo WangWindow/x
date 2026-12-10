@@ -43,6 +43,12 @@ the folder that will actually receive the files. **Open the destination when
 finished** opens that resolved folder, including a subfolder added by smart
 extraction.
 
+Choose **Auto-rename** under **If the destination already exists** to keep
+existing data. A top-level folder `xxx` is written as
+`xxx_1` (then `xxx_2`, and so on), and a conflicting file keeps its extension:
+`report.txt` becomes `report_1.txt`. The resolved path preview updates before
+extraction starts.
+
 A new archive starts beside its first source and follows the source list until
 you edit the archive path. Changing the format updates the extension, and an
 automatic name avoids replacing the source or an existing archive.
@@ -98,6 +104,7 @@ x extract archive.zip                 # extract into the current directory
 x extract archive.zip --here          # extract into the archive's folder
 x extract archive.zip --smart         # choose a safe subfolder
 x extract archive.zip -o out --overwrite replace --password secret
+x extract archive.zip -o out --overwrite rename
 x create backup.7z Documents --level 9 --test
 x create private.7z Documents --password secret --encrypt-headers
 x detect renamed.bin
@@ -107,6 +114,7 @@ x formats
 The CLI defaults to the current directory when extracting, prompts for a
 password with `--password-prompt`, and does not rely on the filename extension
 to choose a handler: archive content wins, with the extension as a fallback.
+`--overwrite` accepts `error`, `replace`, `skip`, or `rename`.
 
 ## Diagnostics
 

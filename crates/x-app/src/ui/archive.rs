@@ -7,8 +7,8 @@ use x_archive::{CancellationToken, NoPasswordProvider, PasswordProvider};
 use crate::settings::SettingsFile;
 
 pub use x_archive::{
-    ArchiveOptions, FormatOption, LoadedArchive, ProgressSink, create_archive, creation_formats,
-    extract_archive, load_archive, smart_destination, test_archive,
+    ArchiveOptions, ExtractLayout, FormatOption, LoadedArchive, ProgressSink, create_archive,
+    creation_formats, extract_archive, load_archive, plan_extract_layout, test_archive,
 };
 
 /// Builds operation options from the current application preferences.

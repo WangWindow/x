@@ -7,7 +7,7 @@ use cpui::{FileDialog, IconName, Place, Scrollbar, Style, Ui, t};
 use x_archive::{CreateOptions, OperationKind, Password};
 
 use super::XApp;
-use super::archive::{FormatOption, LoadedArchive};
+use super::archive::{ExtractLayout, FormatOption, LoadedArchive};
 use super::format::{entry_icon, format_bytes, format_duration, format_speed};
 use super::paths;
 use crate::settings::{LanguagePreference, OverwriteSetting, SettingsFile, ThemePreference};
@@ -50,26 +50,26 @@ impl ExtractDialog {
     }
 }
 
-/// Resolves the destination the extract dialog will actually write to.
-fn resolved_destination(
+/// Resolves the extraction base and the folder that will receive the files.
+fn resolved_layout(
     archive: &LoadedArchive,
+    selected: &BTreeSet<String>,
     destination: &str,
     smart: bool,
-) -> Result<PathBuf, String> {
+    overwrite: OverwriteSetting,
+) -> Result<ExtractLayout, String> {
     let destination = paths::input(destination);
     if destination.exists() && !destination.is_dir() {
         return Err(t!("extract-destination-not-folder").to_string());
     }
-    if smart {
-        super::archive::smart_destination(
-            archive,
-            &destination,
-            x_archive::CollisionPolicy::AutoRename,
-        )
-        .map_err(|error| error.to_string())
-    } else {
-        Ok(destination)
-    }
+    super::archive::plan_extract_layout(
+        archive,
+        selected,
+        &destination,
+        smart,
+        overwrite == OverwriteSetting::Rename,
+    )
+    .map_err(|error| error.to_string())
 }
 
 /// Settings captured when the compress dialog opens.
@@ -324,6 +324,7 @@ impl XApp {
                     t!("overwrite-replace").to_string(),
                 ),
                 (OverwriteSetting::Skip, t!("overwrite-skip").to_string()),
+                (OverwriteSetting::Rename, t!("overwrite-rename").to_string()),
             ];
             ui.dialog("extract-dialog").title(title).children(|ui| {
                 ui.field(destination_label).children(|ui| {
@@ -342,10 +343,16 @@ impl XApp {
                 });
                 ui.switch(&mut dialog.smart, smart_label);
                 if let Some(archive) = archive {
-                    match resolved_destination(archive, &dialog.destination, dialog.smart) {
-                        Ok(destination) => {
+                    match resolved_layout(
+                        archive,
+                        &dialog.selected,
+                        &dialog.destination,
+                        dialog.smart,
+                        dialog.overwrite,
+                    ) {
+                        Ok(layout) => {
                             ui.text(
-                                t!("extract-resolved", path = destination.display().to_string())
+                                t!("extract-resolved", path = layout.root.display().to_string())
                                     .to_string(),
                             )
                             .text_sm()
@@ -411,8 +418,14 @@ impl XApp {
             ui.close_dialog("extract-dialog");
             return;
         };
-        let destination = match resolved_destination(&archive, &dialog.destination, dialog.smart) {
-            Ok(destination) => destination,
+        let layout = match resolved_layout(
+            &archive,
+            &dialog.selected,
+            &dialog.destination,
+            dialog.smart,
+            dialog.overwrite,
+        ) {
+            Ok(layout) => layout,
             Err(error) => {
                 if let Some(dialog) = self.extract_dialog.as_mut() {
                     dialog.error = Some(error);
@@ -423,7 +436,7 @@ impl XApp {
         let selected = dialog.selected.clone();
         let overwrite = dialog.overwrite;
         let restore_metadata = dialog.restore_metadata;
-        let open_after = dialog.open_after.then(|| destination.clone());
+        let open_after = dialog.open_after.then_some(layout.root);
         let delete_after = dialog.delete_after;
         self.extract_dialog = None;
         self.dialogs.extract_open = false;
@@ -431,7 +444,7 @@ impl XApp {
         self.start_extract_request(
             ui,
             archive,
-            destination,
+            layout.destination,
             selected,
             overwrite,
             restore_metadata,
@@ -858,6 +871,7 @@ impl XApp {
                     t!("overwrite-replace").to_string(),
                 ),
                 (OverwriteSetting::Skip, t!("overwrite-skip").to_string()),
+                (OverwriteSetting::Rename, t!("overwrite-rename").to_string()),
             ];
             let title = t!("settings-title").to_string();
             let close_label = t!("settings-close").to_string();

@@ -183,6 +183,8 @@ enum OverwriteMode {
     Replace,
     /// Keep the existing destination and skip the archive entry.
     Skip,
+    /// Auto-rename conflicting files and top-level folders with a numbered suffix.
+    Rename,
 }
 
 impl From<OverwriteMode> for OverwritePolicy {
@@ -191,6 +193,7 @@ impl From<OverwriteMode> for OverwritePolicy {
             OverwriteMode::Error => Self::Error,
             OverwriteMode::Replace => Self::Replace,
             OverwriteMode::Skip => Self::Skip,
+            OverwriteMode::Rename => Self::Rename,
         }
     }
 }
@@ -458,16 +461,22 @@ fn extract_archive(
         format_hint
     ));
     let options = archive_options(engine, format_hint, password)?;
-    let destination = if smart {
+    let layout = if smart || overwrite == OverwritePolicy::Rename {
         let archive = x_archive::load_archive(path.to_owned(), &options)?;
-        x_archive::smart_destination(
+        Some(x_archive::plan_extract_layout(
             &archive,
+            &std::collections::BTreeSet::new(),
             destination,
-            x_archive::CollisionPolicy::AutoRename,
-        )?
+            smart,
+            overwrite == OverwritePolicy::Rename,
+        )?)
     } else {
-        destination.to_owned()
+        None
     };
+    let destination = layout.as_ref().map_or_else(
+        || destination.to_owned(),
+        |layout| layout.destination.clone(),
+    );
     x_archive::extract_archive_path(
         path.to_owned(),
         destination.clone(),
@@ -476,12 +485,15 @@ fn extract_archive(
         false,
         &options,
     )?;
+    let root = layout
+        .as_ref()
+        .map_or(destination, |layout| layout.root.clone());
     logging::info(format_args!(
         "extracted archive {} to {}",
         path.display(),
-        destination.display()
+        root.display()
     ));
-    out!("extracted: {} -> {}", path.display(), destination.display());
+    out!("extracted: {} -> {}", path.display(), root.display());
     Ok(())
 }
 
@@ -740,6 +752,16 @@ mod tests {
         assert!(!here);
         assert_eq!(overwrite, OverwriteMode::Replace);
         assert!(smart);
+    }
+
+    #[test]
+    fn parses_rename_overwrite_mode() {
+        let cli = Cli::try_parse_from(["x", "extract", "archive.zip", "--overwrite", "rename"])
+            .expect("rename overwrite should parse");
+        let Some(Command::Extract { overwrite, .. }) = cli.command else {
+            panic!("expected extract command");
+        };
+        assert_eq!(overwrite, OverwriteMode::Rename);
     }
 
     #[test]

@@ -11,9 +11,9 @@ pub use filesystem::{
     resolve_split_archive_path, validate_output_path,
 };
 pub use operations::{
-    ArchiveOptions, FormatOption, LoadedArchive, ProgressSink, build_folder_map, create_archive,
-    creation_formats, detect_archive, extract_archive, extract_archive_path, load_archive,
-    smart_destination, test_archive, test_archive_path,
+    ArchiveOptions, ExtractLayout, FormatOption, LoadedArchive, ProgressSink, build_folder_map,
+    create_archive, creation_formats, detect_archive, extract_archive, extract_archive_path,
+    load_archive, plan_extract_layout, smart_destination, test_archive, test_archive_path,
 };
 pub use policy::{ExtractionPolicy, LinkPolicy, MetadataPolicy, SpecialFilePolicy};
 pub use smart_extract::{
