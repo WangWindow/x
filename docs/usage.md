@@ -1,12 +1,15 @@
 # Using x
 
-`x` opens the archive browser when run without arguments, or opens an archive
-when given a path:
+`x` opens the archive browser when run without arguments. Giving it an archive
+extracts that archive in the terminal; use `--mode gui` to open it in the
+browser instead:
 
 ```bash
-x                    # open the archive browser
-x backup.7z          # open an archive directly
-x -- -backup.7z      # open a path that starts with a dash
+x                         # open the archive browser
+x backup.7z               # extract with smart layout
+x backup.7z -o out        # extract into out
+x --mode gui backup.7z    # open the archive in the browser
+x -- -backup.7z           # extract a path that starts with a dash
 ```
 
 The desktop interface includes a folder tree, a sortable multi-select entry
@@ -97,24 +100,46 @@ moving x to a different path.
 
 ## Command line
 
+`x ARCHIVE` extracts. With no `-o` or `--here`, it uses smart extraction in the
+current folder. Giving a destination extracts directly into it; add `--smart`
+to keep smart layout there.
+
+```bash
+x archive.zip                         # smart extraction in the current folder
+x archive.zip -o out                  # extract directly into out
+x archive.zip -o out --smart          # smart extraction under out
+x archive.zip --here                  # extract into the archive's folder
+x archive.zip --overwrite replace     # choose replace (default: rename)
+x archive.zip -p secret               # password for an encrypted archive
+```
+
+`pack` creates an archive. The output extension selects the format, or
+`--format` overrides it.
+
+```bash
+x pack Documents -o backup.zip        # ZIP by extension
+x pack Documents photos -o backup.7z  # 7Z by extension
+x pack Documents --format 7z          # backup 7z next to Documents
+x pack private -o private.zip -p secret --encrypt-headers
+x pack Documents -o backup.zip -l 9 --test
+```
+
+Other commands:
+
 ```bash
 x list archive.zip
 x test archive.zip
-x extract archive.zip                 # extract into the current directory
-x extract archive.zip --here          # extract into the archive's folder
-x extract archive.zip --smart         # choose a safe subfolder
-x extract archive.zip -o out --overwrite replace --password secret
-x extract archive.zip -o out --overwrite rename
-x create backup.7z Documents --level 9 --test
-x create private.7z Documents --password secret --encrypt-headers
 x detect renamed.bin
 x formats
+x --mode gui archive.zip              # open in the desktop interface
+x --mode cli                          # print command help
 ```
 
-The CLI defaults to the current directory when extracting, prompts for a
-password with `--password-prompt`, and does not rely on the filename extension
-to choose a handler: archive content wins, with the extension as a fallback.
-`--overwrite` accepts `error`, `replace`, `skip`, or `rename`.
+When an encrypted archive needs a password and `-p` is omitted, x prompts on an
+interactive terminal. `--overwrite` accepts `error`, `replace`, `skip`, or
+`rename`; terminal extraction defaults to `rename` so existing files are kept.
+The engine detects archive content first, with the filename extension as a
+fallback, so renamed archives still open.
 
 ## Diagnostics
 

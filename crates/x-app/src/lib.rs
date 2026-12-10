@@ -20,6 +20,7 @@ macro_rules! err {
     };
 }
 
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -38,18 +39,38 @@ use crate::display::{format_bytes, format_timestamp};
     name = "x",
     bin_name = "x",
     version,
-    about = "Inspect, test, extract, and create archives with Format7zF",
-    long_about = "x is a Bandizip-style archive manager.\n\nRun `x` to open the desktop \
-                  interface, or `x ARCHIVE` to open an archive directly. Use `x -- ARCHIVE` \
-                  if the path starts with a dash or matches a command name.",
-    override_usage = "x [ARCHIVE]\n       x [OPTIONS] <COMMAND>"
+    about = "Extract, pack, and inspect archives with Format7zF",
+    long_about = "Without arguments, x opens the desktop interface. Give it an archive to extract \
+                  with smart layout:\n\n  x backup.zip\n  x backup.zip -o folder\n\nPack files with \
+                  the output extension choosing the format:\n\n  x pack notes photos -o backup.zip\n\n\
+                  Use `x --mode gui ARCHIVE` to open an archive in the desktop interface. Use \
+                  `x -- ARCHIVE` if the path starts with a dash or matches a command name.",
+    override_usage = "x [OPTIONS] [ARCHIVE]\n       x <COMMAND>"
 )]
 pub struct Cli {
-    /// Prompt on the terminal when an archive requests a password.
-    #[arg(long, global = true)]
-    password_prompt: bool,
-    /// Archive to open in the desktop interface.
-    #[arg(value_name = "ARCHIVE", conflicts_with = "password_prompt")]
+    /// Explicitly choose the desktop interface or the terminal.
+    #[arg(short = 'm', long, value_enum, value_name = "MODE")]
+    mode: Option<Mode>,
+    /// Extract into this folder instead of the current folder.
+    #[arg(short = 'o', long, value_name = "DIR", conflicts_with = "here")]
+    output: Option<PathBuf>,
+    /// Extract into the archive's own folder.
+    #[arg(long)]
+    here: bool,
+    /// Choose a safe subfolder instead of extracting directly into the destination.
+    #[arg(long)]
+    smart: bool,
+    /// How extraction handles existing paths (default: rename).
+    #[arg(long, value_enum, value_name = "MODE")]
+    overwrite: Option<OverwriteMode>,
+    /// Force a Format7zF handler for extraction.
+    #[arg(long, value_name = "FORMAT")]
+    format: Option<String>,
+    /// Archive password. Without it, x prompts when the terminal is interactive.
+    #[arg(short = 'p', long, value_name = "PASSWORD")]
+    password: Option<String>,
+    /// Archive to extract.
+    #[arg(value_name = "ARCHIVE")]
     archive: Option<PathBuf>,
     #[command(subcommand)]
     command: Option<Command>,
@@ -59,24 +80,54 @@ impl Cli {
     /// Parses the startup arguments, reporting invalid combinations in the terminal.
     pub fn parse_invocation() -> Self {
         let cli = Self::parse();
-        if cli.archive.is_some() && cli.command.is_some() {
+        let extraction_options = cli.output.is_some()
+            || cli.here
+            || cli.smart
+            || cli.overwrite.is_some()
+            || cli.format.is_some()
+            || cli.password.is_some();
+        if cli.command.is_some() {
+            if cli.archive.is_some() {
+                Self::command()
+                    .error(
+                        ErrorKind::ArgumentConflict,
+                        "an archive path cannot be combined with a command",
+                    )
+                    .exit();
+            }
+            if cli.mode == Some(Mode::Gui) {
+                Self::command()
+                    .error(ErrorKind::ArgumentConflict, "GUI mode cannot run a command")
+                    .exit();
+            }
+            if extraction_options {
+                Self::command()
+                    .error(
+                        ErrorKind::ArgumentConflict,
+                        "extraction options cannot be combined with a command",
+                    )
+                    .exit();
+            }
+        }
+        if cli.mode == Some(Mode::Gui) && extraction_options {
             Self::command()
                 .error(
                     ErrorKind::ArgumentConflict,
-                    "a desktop archive path cannot be combined with a command",
-                )
-                .exit();
-        }
-        if cli.password_prompt && cli.command.is_none() {
-            Self::command()
-                .error(
-                    ErrorKind::MissingSubcommand,
-                    "--password-prompt requires a command",
+                    "extraction options cannot be combined with GUI mode",
                 )
                 .exit();
         }
         cli
     }
+}
+
+/// Whether x runs in the terminal or opens the desktop interface.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
+enum Mode {
+    /// Extract, pack, and inspect from the terminal.
+    Cli,
+    /// Open the desktop interface.
+    Gui,
 }
 
 /// A command exposed by the `x` executable.
@@ -104,7 +155,7 @@ enum Command {
         #[arg(long, value_name = "FORMAT")]
         format: Option<String>,
         /// Password for an encrypted archive.
-        #[arg(long, value_name = "PASSWORD")]
+        #[arg(short = 'p', long, value_name = "PASSWORD")]
         password: Option<String>,
     },
     /// Verify archive structure and file data.
@@ -115,52 +166,29 @@ enum Command {
         #[arg(long, value_name = "FORMAT")]
         format: Option<String>,
         /// Password for an encrypted archive.
-        #[arg(long, value_name = "PASSWORD")]
+        #[arg(short = 'p', long, value_name = "PASSWORD")]
         password: Option<String>,
     },
-    /// Extract an archive into a destination directory.
-    #[command(alias = "x")]
-    Extract {
-        /// Archive file to extract.
-        archive: PathBuf,
-        /// Destination directory (defaults to the current directory).
-        #[arg(short = 'o', long = "output", value_name = "DIR", default_value = ".")]
-        destination: PathBuf,
-        /// Extract into the archive's own folder instead of `--output`.
-        #[arg(long)]
-        here: bool,
-        /// Force a Format7zF handler instead of detecting one.
-        #[arg(long, value_name = "FORMAT")]
-        format: Option<String>,
-        /// How extraction handles an existing destination.
-        #[arg(long, value_enum, default_value_t = OverwriteMode::Error)]
-        overwrite: OverwriteMode,
-        /// Create a subfolder named after the archive and keep a single top-level folder.
-        #[arg(long)]
-        smart: bool,
-        /// Password for an encrypted archive.
-        #[arg(long, value_name = "PASSWORD")]
-        password: Option<String>,
-    },
-    /// Create an archive from one or more files or directories.
-    #[command(alias = "c")]
-    Create {
-        /// Archive file to create.
-        archive: PathBuf,
-        /// Files or directories to include.
-        #[arg(required = true, num_args = 1..)]
+    /// Create an archive from files or folders.
+    #[command(alias = "create", alias = "c")]
+    Pack {
+        /// Files or folders to include.
+        #[arg(required = true, num_args = 1.., value_name = "PATH")]
         sources: Vec<PathBuf>,
-        /// Force a Format7zF handler instead of inferring it from the extension.
-        #[arg(long, value_name = "FORMAT")]
+        /// Output archive. Defaults to the first source name beside it.
+        #[arg(short = 'o', long = "output", value_name = "FILE")]
+        output: Option<PathBuf>,
+        /// Archive format. The output extension chooses it when omitted.
+        #[arg(short = 'f', long = "format", value_name = "FORMAT")]
         format: Option<String>,
         /// Compression level from 0 (store) to 9 (maximum).
-        #[arg(long, value_name = "0-9", value_parser = parse_compression_level)]
+        #[arg(short = 'l', long, value_name = "0-9", value_parser = parse_compression_level)]
         level: Option<u32>,
         /// Provider compression method identifier.
         #[arg(long, value_name = "METHOD")]
         method: Option<String>,
         /// Encrypt the archive with this password.
-        #[arg(long, value_name = "PASSWORD")]
+        #[arg(short = 'p', long, value_name = "PASSWORD")]
         password: Option<String>,
         /// Encrypt archive headers when the format supports it.
         #[arg(long, requires = "password")]
@@ -200,10 +228,40 @@ impl From<OverwriteMode> for OverwritePolicy {
 
 /// Launches the desktop interface or executes a terminal command.
 pub fn run(cli: Cli) -> ArchiveResult<()> {
-    let password_prompt = cli.password_prompt;
-    let Some(command) = cli.command else {
+    if cli.mode == Some(Mode::Gui) {
         return ui::run(cli.archive);
+    }
+
+    if let Some(command) = cli.command {
+        return run_command(command);
+    }
+
+    let Some(archive) = cli.archive else {
+        if cli.mode == Some(Mode::Cli) {
+            return print_help();
+        }
+        return ui::run(None);
     };
+
+    let explicit_destination = cli.here || cli.output.is_some();
+    let destination = if cli.here {
+        archive_folder(&archive)
+    } else {
+        cli.output.unwrap_or_else(|| PathBuf::from("."))
+    };
+    let smart = cli.smart || !explicit_destination;
+    extract_archive(
+        &engine()?,
+        &archive,
+        &destination,
+        cli.format.as_deref(),
+        cli.overwrite.unwrap_or(OverwriteMode::Rename).into(),
+        smart,
+        password_source(cli.password),
+    )
+}
+
+fn run_command(command: Command) -> ArchiveResult<()> {
     match command {
         Command::Formats => print_formats(&engine()?),
         Command::Log { open } => show_log(open),
@@ -216,7 +274,7 @@ pub fn run(cli: Cli) -> ArchiveResult<()> {
             &engine()?,
             &archive,
             format.as_deref(),
-            PasswordSource::new(password, password_prompt),
+            password_source(password),
         ),
         Command::Test {
             archive,
@@ -226,38 +284,11 @@ pub fn run(cli: Cli) -> ArchiveResult<()> {
             &engine()?,
             &archive,
             format.as_deref(),
-            PasswordSource::new(password, password_prompt),
+            password_source(password),
         ),
-        Command::Extract {
-            archive,
-            destination,
-            here,
-            format,
-            overwrite,
-            smart,
-            password,
-        } => {
-            let destination = if here {
-                archive
-                    .parent()
-                    .filter(|path| !path.as_os_str().is_empty())
-                    .map_or_else(|| PathBuf::from("."), Path::to_owned)
-            } else {
-                destination
-            };
-            extract_archive(
-                &engine()?,
-                &archive,
-                &destination,
-                format.as_deref(),
-                overwrite.into(),
-                smart,
-                PasswordSource::new(password, password_prompt),
-            )
-        }
-        Command::Create {
-            archive,
+        Command::Pack {
             sources,
+            output,
             format,
             level,
             method,
@@ -265,10 +296,10 @@ pub fn run(cli: Cli) -> ArchiveResult<()> {
             encrypt_headers,
             solid,
             test,
-        } => create_archive(
+        } => pack_archive(
             &engine()?,
-            &archive,
             &sources,
+            output,
             format.as_deref(),
             CreateSettings {
                 level,
@@ -280,6 +311,24 @@ pub fn run(cli: Cli) -> ArchiveResult<()> {
             },
         ),
     }
+}
+
+fn print_help() -> ArchiveResult<()> {
+    let mut command = Cli::command();
+    command.print_help()?;
+    println!();
+    Ok(())
+}
+
+fn archive_folder(path: &Path) -> PathBuf {
+    path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map_or_else(|| PathBuf::from("."), Path::to_owned)
+}
+
+fn password_source(password: Option<String>) -> PasswordSource {
+    let prompt = password.is_none() && std::io::stdin().is_terminal();
+    PasswordSource::new(password, prompt)
 }
 
 fn show_log(open: bool) -> ArchiveResult<()> {
@@ -506,16 +555,16 @@ struct CreateSettings {
     test: bool,
 }
 
-fn create_archive(
+fn pack_archive(
     engine: &ArchiveEngine,
-    archive_path: &Path,
     sources: &[PathBuf],
+    output: Option<PathBuf>,
     format_hint: Option<&str>,
     settings: CreateSettings,
 ) -> ArchiveResult<()> {
-    let format = resolve_output_format(engine, archive_path, format_hint)?;
+    let (archive_path, format) = resolve_pack_output(engine, sources, output, format_hint)?;
     logging::info(format_args!(
-        "create archive {} as {} from {} source(s) (test={})",
+        "pack archive {} as {} from {} source(s) (test={})",
         archive_path.display(),
         format,
         sources.len(),
@@ -531,19 +580,19 @@ fn create_archive(
     };
     let report = x_archive::create_archive(
         sources.to_vec(),
-        archive_path.to_owned(),
+        archive_path.clone(),
         format,
         create,
         settings.test,
         &x_archive::ArchiveOptions::default(),
     )?;
     logging::info(format_args!(
-        "created archive {} ({} bytes)",
+        "packed archive {} ({} bytes)",
         archive_path.display(),
         report.bytes_written
     ));
     out!(
-        "created: {} ({}, {} bytes)",
+        "packed: {} ({}, {} bytes)",
         archive_path.display(),
         report
             .format
@@ -551,6 +600,89 @@ fn create_archive(
         report.bytes_written
     );
     Ok(())
+}
+
+fn resolve_pack_output(
+    engine: &ArchiveEngine,
+    sources: &[PathBuf],
+    output: Option<PathBuf>,
+    format_hint: Option<&str>,
+) -> ArchiveResult<(PathBuf, ArchiveFormatId)> {
+    let explicit = format_hint
+        .map(|value| require_creation_format(engine, value))
+        .transpose()?;
+    if let Some(mut path) = output {
+        let format = if let Some(format) = explicit {
+            path.set_extension(format_extension(engine, &format)?);
+            format
+        } else if path.extension().is_some() {
+            resolve_output_format(engine, &path, None)?
+        } else {
+            path.set_extension("zip");
+            require_creation_format(engine, "zip")?
+        };
+        return Ok((path, format));
+    }
+
+    let format = explicit.unwrap_or(require_creation_format(engine, "zip")?);
+    let extension = format_extension(engine, &format)?;
+    Ok((default_pack_path(sources, &extension), format))
+}
+
+fn default_pack_path(sources: &[PathBuf], extension: &str) -> PathBuf {
+    let first = sources
+        .first()
+        .map_or_else(|| Path::new("."), PathBuf::as_path);
+    let parent = first
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let stem = if first.is_dir() {
+        first.file_name()
+    } else {
+        first.file_stem()
+    }
+    .and_then(|stem| stem.to_str())
+    .filter(|stem| !stem.is_empty())
+    .unwrap_or("archive");
+    let mut path = parent.join(format!("{stem}.{extension}"));
+    if path.exists() || sources.iter().any(|source| source == &path) {
+        for index in 1..10_000 {
+            let candidate = parent.join(format!("{stem}_{index}.{extension}"));
+            if !candidate.exists() && !sources.iter().any(|source| source == &candidate) {
+                path = candidate;
+                break;
+            }
+        }
+    }
+    path
+}
+
+fn format_extension(engine: &ArchiveEngine, format: &ArchiveFormatId) -> ArchiveResult<String> {
+    engine
+        .formats()
+        .iter()
+        .find(|descriptor| &descriptor.id == format)
+        .and_then(|descriptor| descriptor.extensions.first())
+        .cloned()
+        .ok_or_else(|| {
+            ArchiveError::UnsupportedFormat(format!("no filename extension for format {format}"))
+        })
+}
+
+fn require_creation_format(engine: &ArchiveEngine, value: &str) -> ArchiveResult<ArchiveFormatId> {
+    let format = require_format(engine, value)?;
+    if engine
+        .formats()
+        .iter()
+        .any(|descriptor| descriptor.id == format && descriptor.supports(FormatCapability::Create))
+    {
+        Ok(format)
+    } else {
+        Err(ArchiveError::UnsupportedFormat(format!(
+            "{value} cannot create archives"
+        )))
+    }
 }
 
 fn resolve_output_format(
@@ -677,11 +809,12 @@ impl PasswordProvider for PasswordSource {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::path::PathBuf;
 
     use clap::Parser;
 
-    use super::{Cli, Command, OverwriteMode, parse_compression_level};
+    use super::{Cli, Command, Mode, OverwriteMode, default_pack_path, parse_compression_level};
 
     #[test]
     fn parses_list_command_with_a_path() {
@@ -695,14 +828,26 @@ mod tests {
         let cli = Cli::try_parse_from(["x"]).expect("no arguments should be accepted");
         assert!(cli.command.is_none());
         assert!(cli.archive.is_none());
+        assert_eq!(cli.mode, None);
     }
 
     #[test]
-    fn opens_a_bare_archive_path_in_the_desktop_interface() {
+    fn parses_a_bare_archive_for_extraction() {
         let cli =
             Cli::try_parse_from(["x", "my archive.zip"]).expect("a single path should be accepted");
         assert!(cli.command.is_none());
         assert_eq!(cli.archive, Some(PathBuf::from("my archive.zip")));
+        assert_eq!(cli.output, None);
+        assert!(!cli.here);
+        assert!(!cli.smart);
+    }
+
+    #[test]
+    fn parses_gui_mode() {
+        let cli = Cli::try_parse_from(["x", "--mode", "gui", "archive.zip"])
+            .expect("GUI mode should parse");
+        assert_eq!(cli.mode, Some(Mode::Gui));
+        assert_eq!(cli.archive, Some(PathBuf::from("archive.zip")));
     }
 
     #[test]
@@ -716,52 +861,47 @@ mod tests {
     }
 
     #[test]
-    fn parses_multiple_create_sources() {
-        let cli = Cli::try_parse_from(["x", "create", "archive.7z", "one", "two"])
+    fn parses_multiple_pack_sources() {
+        let cli = Cli::try_parse_from(["x", "pack", "one", "two", "-o", "archive.7z"])
             .expect("multiple sources should parse");
-        let Some(Command::Create { sources, .. }) = cli.command else {
-            panic!("expected create command");
+        let Some(Command::Pack {
+            sources, output, ..
+        }) = cli.command
+        else {
+            panic!("expected pack command");
         };
         assert_eq!(sources.len(), 2);
+        assert_eq!(output, Some(PathBuf::from("archive.7z")));
     }
 
     #[test]
     fn parses_extract_output_and_overwrite_options() {
         let cli = Cli::try_parse_from([
             "x",
-            "extract",
             "archive.zip",
             "--output",
             "out",
             "--overwrite",
             "replace",
             "--smart",
+            "--password",
+            "secret",
         ])
         .expect("extract options should parse");
-        let Some(Command::Extract {
-            destination,
-            here,
-            overwrite,
-            smart,
-            ..
-        }) = cli.command
-        else {
-            panic!("expected extract command");
-        };
-        assert_eq!(destination, PathBuf::from("out"));
-        assert!(!here);
-        assert_eq!(overwrite, OverwriteMode::Replace);
-        assert!(smart);
+        assert!(cli.command.is_none());
+        assert_eq!(cli.archive, Some(PathBuf::from("archive.zip")));
+        assert_eq!(cli.output, Some(PathBuf::from("out")));
+        assert!(!cli.here);
+        assert_eq!(cli.overwrite, Some(OverwriteMode::Replace));
+        assert!(cli.smart);
+        assert_eq!(cli.password.as_deref(), Some("secret"));
     }
 
     #[test]
     fn parses_rename_overwrite_mode() {
-        let cli = Cli::try_parse_from(["x", "extract", "archive.zip", "--overwrite", "rename"])
+        let cli = Cli::try_parse_from(["x", "archive.zip", "--overwrite", "rename"])
             .expect("rename overwrite should parse");
-        let Some(Command::Extract { overwrite, .. }) = cli.command else {
-            panic!("expected extract command");
-        };
-        assert_eq!(overwrite, OverwriteMode::Rename);
+        assert_eq!(cli.overwrite, Some(OverwriteMode::Rename));
     }
 
     #[test]
@@ -775,23 +915,75 @@ mod tests {
 
     #[test]
     fn parses_extract_here() {
-        let cli = Cli::try_parse_from(["x", "extract", "archive.zip", "--here", "--smart"])
+        let cli = Cli::try_parse_from(["x", "archive.zip", "--here", "--smart"])
             .expect("extract --here should parse");
-        let Some(Command::Extract { here, smart, .. }) = cli.command else {
-            panic!("expected extract command");
-        };
-        assert!(here);
-        assert!(smart);
+        assert!(cli.here);
+        assert!(cli.smart);
+        assert_eq!(cli.archive, Some(PathBuf::from("archive.zip")));
     }
 
     #[test]
-    fn extract_defaults_to_the_current_directory() {
-        let cli = Cli::try_parse_from(["x", "extract", "archive.zip"])
-            .expect("extract should accept only an archive");
-        let Some(Command::Extract { destination, .. }) = cli.command else {
-            panic!("expected extract command");
+    fn parses_pack_options() {
+        let cli = Cli::try_parse_from([
+            "x", "pack", "notes", "photos", "-o", "out.7z", "--format", "7z", "-l", "9", "-p",
+            "secret", "--solid", "--test",
+        ])
+        .expect("pack options should parse");
+        let Some(Command::Pack {
+            sources,
+            output,
+            format,
+            level,
+            password,
+            solid,
+            test,
+            ..
+        }) = cli.command
+        else {
+            panic!("expected pack command");
         };
-        assert_eq!(destination, PathBuf::from("."));
+        assert_eq!(sources, [PathBuf::from("notes"), PathBuf::from("photos")]);
+        assert_eq!(output, Some(PathBuf::from("out.7z")));
+        assert_eq!(format.as_deref(), Some("7z"));
+        assert_eq!(level, Some(9));
+        assert_eq!(password.as_deref(), Some("secret"));
+        assert!(solid);
+        assert!(test);
+    }
+
+    #[test]
+    fn extract_has_no_explicit_destination_by_default() {
+        let cli = Cli::try_parse_from(["x", "archive.zip"])
+            .expect("extract should accept only an archive");
+        assert_eq!(cli.output, None);
+        assert!(!cli.here);
+        assert_eq!(cli.archive, Some(PathBuf::from("archive.zip")));
+    }
+
+    #[test]
+    fn default_pack_path_uses_the_first_source() {
+        let root = std::env::temp_dir().join(format!(
+            "x-pack-path-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock after epoch")
+                .as_nanos()
+        ));
+        fs::create_dir_all(&root).expect("test root");
+        let source = root.join("photos");
+        fs::create_dir_all(&source).expect("source");
+        assert_eq!(
+            default_pack_path(std::slice::from_ref(&source), "zip"),
+            root.join("photos.zip")
+        );
+
+        fs::write(root.join("photos.zip"), b"existing").expect("existing output");
+        assert_eq!(
+            default_pack_path(&[source], "zip"),
+            root.join("photos_1.zip")
+        );
+        fs::remove_dir_all(root).expect("cleanup");
     }
 
     #[test]

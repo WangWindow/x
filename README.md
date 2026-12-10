@@ -30,10 +30,12 @@ To build from source, see [Development](docs/development.md).
 ## Use
 
 ```bash
-x                    # open the archive browser
-x backup.7z          # open an archive directly
-x list archive.zip   # list from the terminal
-x extract archive.zip
+x                         # open the archive browser
+x backup.7z               # extract with smart layout
+x backup.7z -o out        # extract into out
+x pack notes photos -o backup.zip
+x --mode gui backup.7z    # open an archive in the browser
+x list archive.zip        # list from the terminal
 ```
 
 The interface follows Bandizip: `Ctrl+E` extracts, `Ctrl+Shift+C` extracts to the

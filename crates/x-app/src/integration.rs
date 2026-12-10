@@ -254,11 +254,11 @@ fn desktop_entry(executable: &Path) -> String {
          \n\
          [Desktop Action ExtractHere]\n\
          Name=Extract to Current Folder\n\
-         Exec={exec} extract --here %f\n\
+         Exec={exec} --here %f\n\
          \n\
          [Desktop Action ExtractSmart]\n\
          Name=Extract Here (Smart)\n\
-         Exec={exec} extract --here --smart %f\n",
+         Exec={exec} --here --smart %f\n",
         executable.display()
     )
 }
@@ -326,8 +326,8 @@ mod tests {
         let entry = desktop_entry(std::path::Path::new("/opt/x/bin/x"));
         assert!(entry.contains("Exec=\"/opt/x/bin/x\" %f"));
         assert!(entry.contains("Actions=ExtractHere;ExtractSmart;"));
-        assert!(entry.contains("Exec=\"/opt/x/bin/x\" extract --here %f"));
-        assert!(entry.contains("Exec=\"/opt/x/bin/x\" extract --here --smart %f"));
+        assert!(entry.contains("Exec=\"/opt/x/bin/x\" --here %f"));
+        assert!(entry.contains("Exec=\"/opt/x/bin/x\" --here --smart %f"));
         assert!(entry.contains("Icon=x"));
         for mime in ARCHIVE_MIME_TYPES {
             assert!(entry.contains(mime), "missing {mime}");
@@ -410,8 +410,8 @@ mod tests {
             );
         }
         assert!(entry.contains("Actions=ExtractHere;ExtractSmart;"));
-        assert!(entry.contains("Exec=x extract --here %f"));
-        assert!(entry.contains("Exec=x extract --here --smart %f"));
+        assert!(entry.contains("Exec=x --here %f"));
+        assert!(entry.contains("Exec=x --here --smart %f"));
     }
 
     #[test]

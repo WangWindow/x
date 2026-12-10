@@ -15,8 +15,8 @@ Actions=ExtractHere;ExtractSmart;
 
 [Desktop Action ExtractHere]
 Name=Extract to Current Folder
-Exec=x extract --here %f
+Exec=x --here %f
 
 [Desktop Action ExtractSmart]
 Name=Extract Here (Smart)
-Exec=x extract --here --smart %f
+Exec=x --here --smart %f
