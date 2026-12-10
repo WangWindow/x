@@ -40,17 +40,18 @@ use crate::display::{format_bytes, format_timestamp};
     bin_name = "x",
     version,
     about = "Extract, pack, and inspect archives with Format7zF",
-    long_about = "Without arguments, x opens the desktop interface. Give it an archive to extract \
-                  with smart layout:\n\n  x backup.zip\n  x backup.zip -o folder\n\nPack files with \
-                  the output extension choosing the format:\n\n  x pack notes photos -o backup.zip\n\n\
-                  Use `x --mode gui ARCHIVE` to open an archive in the desktop interface. Use \
-                  `x -- ARCHIVE` if the path starts with a dash or matches a command name.",
+    long_about = "Without arguments, x prints command help. Use `x --gui` to open the desktop \
+                  interface. Give x an archive to extract with smart layout:\n\n  x backup.zip\n  \
+                  x backup.zip -o folder\n\nPack files with the output extension choosing the \
+                  format:\n\n  x pack notes photos -o backup.zip\n\nUse `x --gui ARCHIVE` to open \
+                  an archive in the desktop interface. Use `x -- ARCHIVE` if the path starts with \
+                  a dash or matches a command name.",
     override_usage = "x [OPTIONS] [ARCHIVE]\n       x <COMMAND>"
 )]
 pub struct Cli {
-    /// Explicitly choose the desktop interface or the terminal.
-    #[arg(short = 'm', long, value_enum, value_name = "MODE")]
-    mode: Option<Mode>,
+    /// Open the desktop interface instead of extracting.
+    #[arg(long)]
+    gui: bool,
     /// Extract into this folder instead of the current folder.
     #[arg(short = 'o', long, value_name = "DIR", conflicts_with = "here")]
     output: Option<PathBuf>,
@@ -95,9 +96,9 @@ impl Cli {
                     )
                     .exit();
             }
-            if cli.mode == Some(Mode::Gui) {
+            if cli.gui {
                 Self::command()
-                    .error(ErrorKind::ArgumentConflict, "GUI mode cannot run a command")
+                    .error(ErrorKind::ArgumentConflict, "--gui cannot run a command")
                     .exit();
             }
             if extraction_options {
@@ -109,25 +110,16 @@ impl Cli {
                     .exit();
             }
         }
-        if cli.mode == Some(Mode::Gui) && extraction_options {
+        if cli.gui && extraction_options {
             Self::command()
                 .error(
                     ErrorKind::ArgumentConflict,
-                    "extraction options cannot be combined with GUI mode",
+                    "extraction options cannot be combined with --gui",
                 )
                 .exit();
         }
         cli
     }
-}
-
-/// Whether x runs in the terminal or opens the desktop interface.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
-enum Mode {
-    /// Extract, pack, and inspect from the terminal.
-    Cli,
-    /// Open the desktop interface.
-    Gui,
 }
 
 /// A command exposed by the `x` executable.
@@ -228,7 +220,7 @@ impl From<OverwriteMode> for OverwritePolicy {
 
 /// Launches the desktop interface or executes a terminal command.
 pub fn run(cli: Cli) -> ArchiveResult<()> {
-    if cli.mode == Some(Mode::Gui) {
+    if cli.gui {
         return ui::run(cli.archive);
     }
 
@@ -237,10 +229,7 @@ pub fn run(cli: Cli) -> ArchiveResult<()> {
     }
 
     let Some(archive) = cli.archive else {
-        if cli.mode == Some(Mode::Cli) {
-            return print_help();
-        }
-        return ui::run(None);
+        return print_help();
     };
 
     let explicit_destination = cli.here || cli.output.is_some();
@@ -814,7 +803,7 @@ mod tests {
 
     use clap::Parser;
 
-    use super::{Cli, Command, Mode, OverwriteMode, default_pack_path, parse_compression_level};
+    use super::{Cli, Command, OverwriteMode, default_pack_path, parse_compression_level};
 
     #[test]
     fn parses_list_command_with_a_path() {
@@ -824,11 +813,11 @@ mod tests {
     }
 
     #[test]
-    fn defaults_to_the_desktop_without_an_archive() {
+    fn bare_invocation_has_no_action() {
         let cli = Cli::try_parse_from(["x"]).expect("no arguments should be accepted");
         assert!(cli.command.is_none());
         assert!(cli.archive.is_none());
-        assert_eq!(cli.mode, None);
+        assert!(!cli.gui);
     }
 
     #[test]
@@ -843,10 +832,9 @@ mod tests {
     }
 
     #[test]
-    fn parses_gui_mode() {
-        let cli = Cli::try_parse_from(["x", "--mode", "gui", "archive.zip"])
-            .expect("GUI mode should parse");
-        assert_eq!(cli.mode, Some(Mode::Gui));
+    fn parses_gui_flag() {
+        let cli = Cli::try_parse_from(["x", "--gui", "archive.zip"]).expect("--gui should parse");
+        assert!(cli.gui);
         assert_eq!(cli.archive, Some(PathBuf::from("archive.zip")));
     }
 

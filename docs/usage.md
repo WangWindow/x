@@ -1,14 +1,14 @@
 # Using x
 
-`x` opens the archive browser when run without arguments. Giving it an archive
-extracts that archive in the terminal; use `--mode gui` to open it in the
-browser instead:
+`x` without arguments prints command help. Use `--gui` to open the archive
+browser. Giving x an archive extracts that archive in the terminal:
 
 ```bash
-x                         # open the archive browser
+x                         # print command help
+x --gui                   # open the archive browser
 x backup.7z               # extract with smart layout
 x backup.7z -o out        # extract into out
-x --mode gui backup.7z    # open the archive in the browser
+x --gui backup.7z         # open the archive in the browser
 x -- -backup.7z           # extract a path that starts with a dash
 ```
 
@@ -131,8 +131,7 @@ x list archive.zip
 x test archive.zip
 x detect renamed.bin
 x formats
-x --mode gui archive.zip              # open in the desktop interface
-x --mode cli                          # print command help
+x --gui archive.zip                   # open in the desktop interface
 ```
 
 When an encrypted archive needs a password and `-p` is omitted, x prompts on an

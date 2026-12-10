@@ -30,11 +30,12 @@ To build from source, see [Development](docs/development.md).
 ## Use
 
 ```bash
-x                         # open the archive browser
+x                         # print command help
+x --gui                   # open the archive browser
 x backup.7z               # extract with smart layout
 x backup.7z -o out        # extract into out
 x pack notes photos -o backup.zip
-x --mode gui backup.7z    # open an archive in the browser
+x --gui backup.7z         # open an archive in the browser
 x list archive.zip        # list from the terminal
 ```
 
