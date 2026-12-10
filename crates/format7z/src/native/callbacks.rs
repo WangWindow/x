@@ -1,5 +1,6 @@
 //! Rust callback state used while the native provider is running.
 
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::io::Read;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -239,13 +240,18 @@ impl<'a> ExtractState<'a> {
     }
 }
 
+struct SourceReader<'a> {
+    reader: Option<Box<dyn Read + 'a>>,
+    bytes: u64,
+    finished: bool,
+}
+
 pub struct SourceState<'a> {
     pub common: CallbackCommon<'a>,
     pub source: *mut (dyn EntrySource + 'static),
     pub entries: Vec<ArchiveEntry>,
-    pub reader: Option<Box<dyn Read + 'a>>,
-    pub reader_index: Option<u32>,
-    pub reader_bytes: u64,
+    /// One reader per entry: encoders may read several entry streams at once.
+    readers: HashMap<u32, SourceReader<'a>>,
     pub fixed_password: Option<crate::Password>,
 }
 
@@ -264,9 +270,7 @@ impl<'a> SourceState<'a> {
             common: CallbackCommon::new(context, operation),
             source,
             entries,
-            reader: None,
-            reader_index: None,
-            reader_bytes: 0,
+            readers: HashMap::new(),
             fixed_password,
         }
     }
@@ -913,31 +917,46 @@ unsafe fn source_read_inner(
     if size == 0 {
         return ffi::PULP7Z_OK;
     }
-    if state.reader_index != Some(index) {
-        state.reader.take();
-        state.reader_index = Some(index);
-        state.reader_bytes = 0;
+    if let Some(reader) = state.readers.get(&index)
+        && reader.finished
+    {
+        return ffi::PULP7Z_OK;
     }
-    if state.reader.is_none() {
+    if !state.readers.contains_key(&index) {
         let source = unsafe { &mut *state.source };
         let reader = match source.open(&entry, state.common.context) {
             Ok(reader) => reader,
             Err(error) => return state.common.fail(error),
         };
-        state.reader = Some(unsafe { extend_reader_lifetime(reader) });
+        state.readers.insert(
+            index,
+            SourceReader {
+                reader: Some(unsafe { extend_reader_lifetime(reader) }),
+                bytes: 0,
+                finished: false,
+            },
+        );
     }
+    let previous = state.readers.get(&index).map_or(0, |reader| reader.bytes);
     let buffer = unsafe { std::slice::from_raw_parts_mut(data, size as usize) };
-    let result = match state.reader.as_mut() {
-        Some(reader) => reader.read(buffer),
-        None => {
+    let result = {
+        let Some(reader) = state.readers.get_mut(&index) else {
             return state.common.fail(ArchiveError::Internal(
                 "source reader was not initialized".to_owned(),
             ));
+        };
+        match reader.reader.as_mut() {
+            Some(reader) => reader.read(buffer),
+            None => {
+                return state.common.fail(ArchiveError::Internal(
+                    "source reader was closed before it finished".to_owned(),
+                ));
+            }
         }
     };
     match result {
         Ok(count) if count <= size as usize => {
-            let entry_bytes = match state.reader_bytes.checked_add(count as u64) {
+            let entry_bytes = match previous.checked_add(count as u64) {
                 Some(bytes) => bytes,
                 None => {
                     return state.common.fail(ArchiveError::ResourceLimit {
@@ -973,7 +992,13 @@ unsafe fn source_read_inner(
                     message: "source byte count exceeds configured limit".to_owned(),
                 });
             }
-            state.reader_bytes = entry_bytes;
+            if let Some(reader) = state.readers.get_mut(&index) {
+                reader.bytes = entry_bytes;
+                if count == 0 || entry.size.is_some_and(|size| entry_bytes >= size) {
+                    reader.reader = None;
+                    reader.finished = true;
+                }
+            }
             unsafe { *processed = count as u32 };
             state.common.report.bytes_read = total_bytes;
             ffi::PULP7Z_OK
@@ -1221,12 +1246,102 @@ impl Default for ffi::Pulp7zEntryInfo {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::c_void;
+    use std::io::{Cursor, Read};
     use std::sync::{Arc, Mutex};
 
-    use super::{CallbackCommon, ffi, password_reason};
+    use super::{CallbackCommon, SourceState, ffi, password_reason, source_read_inner};
     use crate::{
-        CancellationToken, OperationContext, OperationKind, PasswordReason, ProgressEvent,
+        ArchiveEntry, ArchiveResult, CancellationToken, EntryId, EntryName, EntrySource,
+        OperationContext, OperationKind, PasswordReason, ProgressEvent,
     };
+
+    struct InterleavedSource;
+
+    impl EntrySource for InterleavedSource {
+        fn next(&mut self, _context: &OperationContext) -> ArchiveResult<Option<ArchiveEntry>> {
+            Ok(None)
+        }
+
+        fn open<'a>(
+            &'a mut self,
+            entry: &ArchiveEntry,
+            _context: &OperationContext,
+        ) -> ArchiveResult<Box<dyn Read + 'a>> {
+            let content: &'static [u8] = match entry.name.as_str() {
+                "a" => b"0123456789abcdef",
+                "b" => b"abcdefghijklmnop",
+                _ => b"",
+            };
+            Ok(Box::new(Cursor::new(content)))
+        }
+    }
+
+    fn read_chunk(state: &mut SourceState<'_>, index: u32, buffer: &mut [u8]) -> (i32, u32) {
+        let mut processed = 0;
+        let status = unsafe {
+            source_read_inner(
+                std::ptr::from_mut(state).cast::<c_void>(),
+                index,
+                buffer.as_mut_ptr(),
+                buffer.len() as u32,
+                &mut processed,
+            )
+        };
+        (status, processed)
+    }
+
+    #[test]
+    fn interleaved_source_reads_keep_each_entries_position() {
+        let mut source = InterleavedSource;
+        let context = OperationContext::new();
+        let entries = vec![
+            ArchiveEntry::file(
+                EntryId::new(0),
+                EntryName::new("a").expect("entry name"),
+                Some(16),
+            ),
+            ArchiveEntry::file(
+                EntryId::new(1),
+                EntryName::new("b").expect("entry name"),
+                Some(16),
+            ),
+        ];
+        let mut state =
+            SourceState::new(&mut source, entries, &context, OperationKind::Create, None);
+
+        let mut first = [0; 4];
+        assert_eq!(read_chunk(&mut state, 0, &mut first), (ffi::PULP7Z_OK, 4));
+        assert_eq!(&first, b"0123");
+
+        let mut second = [0; 4];
+        assert_eq!(read_chunk(&mut state, 1, &mut second), (ffi::PULP7Z_OK, 4));
+        assert_eq!(&second, b"abcd");
+
+        let mut continued = [0; 4];
+        assert_eq!(
+            read_chunk(&mut state, 0, &mut continued),
+            (ffi::PULP7Z_OK, 4)
+        );
+        assert_eq!(
+            &continued, b"4567",
+            "switching entries must not rewind another entry's reader"
+        );
+
+        let mut rest = [0; 4];
+        assert_eq!(read_chunk(&mut state, 0, &mut rest), (ffi::PULP7Z_OK, 4));
+        assert_eq!(&rest, b"89ab");
+        let mut last = [0; 4];
+        assert_eq!(read_chunk(&mut state, 0, &mut last), (ffi::PULP7Z_OK, 4));
+        assert_eq!(&last, b"cdef");
+
+        let mut done = [0; 4];
+        assert_eq!(
+            read_chunk(&mut state, 0, &mut done),
+            (ffi::PULP7Z_OK, 0),
+            "a finished entry must stay at EOF"
+        );
+    }
 
     #[test]
     fn repeated_native_password_callbacks_reuse_the_same_password() {
