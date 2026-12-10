@@ -84,3 +84,18 @@ x formats
 The CLI defaults to the current directory when extracting, prompts for a
 password with `--password-prompt`, and does not rely on the filename extension
 to choose a handler: archive content wins, with the extension as a fallback.
+
+## Diagnostics
+
+x writes a diagnostic log next to its settings, at
+`$XDG_CONFIG_HOME/x/x.log` (usually `~/.config/x/x.log`). The log is capped at
+2 MiB; when the next record would exceed that limit, old contents are cleared
+and a truncation marker is written.
+
+```bash
+x log             # print the log path
+x log --open      # open the log folder
+```
+
+The same path is shown under **Settings → General → Log file**, with an
+**Open log folder** button. Set `X_LOG_LEVEL=debug` for detailed records.

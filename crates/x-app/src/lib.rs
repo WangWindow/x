@@ -3,6 +3,7 @@
 
 mod display;
 mod integration;
+pub mod logging;
 mod output;
 mod settings;
 pub mod ui;
@@ -83,6 +84,12 @@ impl Cli {
 enum Command {
     /// Show handlers and compression methods exposed by Format7zF.
     Formats,
+    /// Show the diagnostic log path, or open its folder.
+    Log {
+        /// Open the log file's folder.
+        #[arg(long)]
+        open: bool,
+    },
     /// Detect an archive format from its contents and filename hint.
     Detect {
         /// Archive file to inspect.
@@ -196,6 +203,7 @@ pub fn run(cli: Cli) -> ArchiveResult<()> {
     };
     match command {
         Command::Formats => print_formats(&engine()?),
+        Command::Log { open } => show_log(open),
         Command::Detect { input } => detect_archive(&engine()?, &input),
         Command::List {
             archive,
@@ -271,11 +279,29 @@ pub fn run(cli: Cli) -> ArchiveResult<()> {
     }
 }
 
+fn show_log(open: bool) -> ArchiveResult<()> {
+    let Some(path) = logging::path() else {
+        return Err(ArchiveError::Internal(
+            "the diagnostic log is unavailable".to_owned(),
+        ));
+    };
+    out!("{}", path.display());
+    if open {
+        integration::open_containing_folder(&path)?;
+    }
+    Ok(())
+}
+
 fn engine() -> ArchiveResult<ArchiveEngine> {
     ArchiveEngine::load().map_err(|error| ArchiveError::backend("Format7zF", error.to_string()))
 }
 
 fn print_formats(engine: &ArchiveEngine) -> ArchiveResult<()> {
+    logging::info(format_args!(
+        "formats: {} handlers, {} methods",
+        engine.formats().len(),
+        engine.methods().len()
+    ));
     out!(
         "Format7zF: embedded static provider ({} formats)",
         engine.formats().len()
@@ -338,6 +364,7 @@ fn print_entry(entry: &ArchiveEntry) {
 }
 
 fn detect_archive(_engine: &ArchiveEngine, path: &Path) -> ArchiveResult<()> {
+    logging::info(format_args!("detect archive {}", path.display()));
     match x_archive::detect_archive(path, &x_archive::ArchiveOptions::default())? {
         x_archive::DetectionResult::Detected(candidate) => {
             out!("{}", candidate.descriptor.id);
@@ -366,8 +393,18 @@ fn list_archive(
     format_hint: Option<&str>,
     password: PasswordSource,
 ) -> ArchiveResult<()> {
+    logging::info(format_args!(
+        "list archive {} (format hint {:?})",
+        path.display(),
+        format_hint
+    ));
     let options = archive_options(engine, format_hint, password)?;
     let archive = x_archive::load_archive(path.to_owned(), &options)?;
+    logging::info(format_args!(
+        "listed archive {}: {} entries",
+        path.display(),
+        archive.entries.len()
+    ));
     out!("TYPE\tSIZE\tPACKED\tMODIFIED (UTC)\tNAME");
     for entry in &archive.entries {
         print_entry(entry);
@@ -382,8 +419,18 @@ fn test_archive(
     format_hint: Option<&str>,
     password: PasswordSource,
 ) -> ArchiveResult<()> {
+    logging::info(format_args!(
+        "test archive {} (format hint {:?})",
+        path.display(),
+        format_hint
+    ));
     let options = archive_options(engine, format_hint, password)?;
     let report = x_archive::test_archive_path(path.to_owned(), &options)?;
+    logging::info(format_args!(
+        "tested archive {}: {} entries",
+        path.display(),
+        report.entries_completed
+    ));
     out!(
         "verified: {} ({}, {} entries)",
         path.display(),
@@ -404,6 +451,12 @@ fn extract_archive(
     smart: bool,
     password: PasswordSource,
 ) -> ArchiveResult<()> {
+    logging::info(format_args!(
+        "extract archive {} to {} (smart={smart}, overwrite={overwrite:?}, format hint {:?})",
+        path.display(),
+        destination.display(),
+        format_hint
+    ));
     let options = archive_options(engine, format_hint, password)?;
     let destination = if smart {
         let archive = x_archive::load_archive(path.to_owned(), &options)?;
@@ -423,6 +476,11 @@ fn extract_archive(
         false,
         &options,
     )?;
+    logging::info(format_args!(
+        "extracted archive {} to {}",
+        path.display(),
+        destination.display()
+    ));
     out!("extracted: {} -> {}", path.display(), destination.display());
     Ok(())
 }
@@ -444,6 +502,13 @@ fn create_archive(
     settings: CreateSettings,
 ) -> ArchiveResult<()> {
     let format = resolve_output_format(engine, archive_path, format_hint)?;
+    logging::info(format_args!(
+        "create archive {} as {} from {} source(s) (test={})",
+        archive_path.display(),
+        format,
+        sources.len(),
+        settings.test
+    ));
     let create = CreateOptions {
         compression_method: settings.method,
         compression_level: settings.level,
@@ -460,6 +525,11 @@ fn create_archive(
         settings.test,
         &x_archive::ArchiveOptions::default(),
     )?;
+    logging::info(format_args!(
+        "created archive {} ({} bytes)",
+        archive_path.display(),
+        report.bytes_written
+    ));
     out!(
         "created: {} ({}, {} bytes)",
         archive_path.display(),
@@ -670,6 +740,15 @@ mod tests {
         assert!(!here);
         assert_eq!(overwrite, OverwriteMode::Replace);
         assert!(smart);
+    }
+
+    #[test]
+    fn parses_log_command() {
+        let cli = Cli::try_parse_from(["x", "log", "--open"]).expect("log command should parse");
+        let Some(Command::Log { open }) = cli.command else {
+            panic!("expected log command");
+        };
+        assert!(open);
     }
 
     #[test]

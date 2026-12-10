@@ -18,8 +18,8 @@ use x_archive::{ArchiveError, ArchiveResult, CreateOptions, EntryKind, Operation
 use dialogs::{CompressDialog, DialogState, ExtractDialog};
 use job::{JobEvent, JobOutput, PendingPassword, RunningJob};
 
-use crate::integration;
 use crate::settings::{OverwriteSetting, SettingsFile, load_user_settings, save_settings_atomic};
+use crate::{integration, logging};
 
 /// Maximum number of archives kept in the recent list.
 const RECENT_LIMIT: usize = 8;
@@ -74,6 +74,13 @@ impl XApp {
         };
         let window_size = settings.ui.window_size();
         let window_maximized = settings.ui.window_maximized;
+        logging::info(format_args!(
+            "desktop start: settings={:?}, formats={}, window={}x{}",
+            settings_path,
+            formats.len(),
+            window_size.0,
+            window_size.1
+        ));
         Self {
             settings,
             settings_path,
@@ -117,6 +124,7 @@ impl XApp {
     }
 
     fn set_error(&mut self, message: String) {
+        logging::error(format_args!("{message}"));
         self.status = message;
         self.status_is_error = true;
         self.toast = Some((self.status.clone(), true));
@@ -207,6 +215,10 @@ impl XApp {
             self.set_error(t!("error-open-entry", name = name).to_string());
             return;
         }
+        logging::info(format_args!(
+            "preview entry {name} from {}",
+            archive.path.display()
+        ));
         let preview = integration::preview_directory(&archive.path);
         let target = preview.join(&name);
         let archive = archive.clone();
@@ -228,6 +240,10 @@ impl XApp {
         let Some(archive) = self.archive.as_ref() else {
             return;
         };
+        logging::info(format_args!(
+            "open archive location {}",
+            archive.path.display()
+        ));
         match integration::open_containing_folder(&archive.path) {
             Ok(()) => {
                 self.set_status(t!("status-opening-location").to_string());
@@ -401,6 +417,11 @@ impl XApp {
                 }
             }
         }
+        logging::info(format_args!(
+            "extract archive {} to named folder {}",
+            archive.path.display(),
+            destination.display()
+        ));
         self.start_extract_request(
             ui,
             archive,
@@ -430,6 +451,12 @@ impl XApp {
         if self.is_busy() {
             return;
         }
+        logging::info(format_args!(
+            "gui extract {} to {} (smart={smart}, selected={}, overwrite={overwrite:?}, metadata={restore_metadata})",
+            archive.path.display(),
+            destination.display(),
+            selected.len()
+        ));
         let destination = if smart {
             match archive::smart_destination(
                 &archive,
@@ -487,6 +514,12 @@ impl XApp {
         if self.is_busy() {
             return;
         }
+        logging::info(format_args!(
+            "gui create {} as {} from {} source(s) (test={test_after})",
+            output.display(),
+            format,
+            sources.len()
+        ));
         let settings = self.settings.clone();
         let waker = self.waker(ui);
         let job = RunningJob::start(
@@ -517,6 +550,7 @@ impl XApp {
         let Some(archive) = self.archive.clone() else {
             return;
         };
+        logging::info(format_args!("gui test archive {}", archive.path.display()));
         let settings = self.settings.clone();
         let waker = self.waker(ui);
         let job = RunningJob::start(
@@ -541,6 +575,7 @@ impl XApp {
             self.open_compress_dialog(ui, vec![path]);
             return;
         }
+        logging::info(format_args!("open archive {}", path.display()));
         let settings = self.settings.clone();
         let waker = self.waker(ui);
         self.loading_path = Some(path.clone());
@@ -624,7 +659,10 @@ impl XApp {
 
     fn save_settings(&mut self, _ui: &mut Ui<'_>) {
         match self.persist_settings() {
-            Ok(()) => self.set_status(t!("settings-saved").to_string()),
+            Ok(()) => {
+                logging::info(format_args!("settings saved"));
+                self.set_status(t!("settings-saved").to_string());
+            }
             Err(error) => {
                 self.set_error(t!("error-settings", message = error).to_string());
             }
@@ -650,6 +688,10 @@ impl XApp {
         if let Some(prompt) = prompt
             && self.pending_password.is_none()
         {
+            logging::info(format_args!(
+                "password requested: reason={:?}, attempt={}",
+                prompt.request.reason, prompt.request.attempt
+            ));
             self.pending_password = Some(PendingPassword::new(prompt));
             self.dialogs.password_open = false;
         }
@@ -682,6 +724,18 @@ impl XApp {
         warning: Option<String>,
         cancelled: bool,
     ) {
+        match &result {
+            Ok(JobOutput::Archive(archive)) => logging::info(format_args!(
+                "archive opened {}: {} entries",
+                archive.path.display(),
+                archive.entries.len()
+            )),
+            Ok(JobOutput::Report(report)) => logging::info(format_args!(
+                "{:?} completed: {} entries, {} bytes read, {} bytes written",
+                kind, report.entries_completed, report.bytes_read, report.bytes_written
+            )),
+            Err(error) => logging::error(format_args!("{kind:?} failed: {error}")),
+        }
         match result {
             Ok(JobOutput::Archive(archive)) => {
                 let count = archive.entries.len();
@@ -1119,6 +1173,7 @@ mod visual_tests {
 
 /// Opens the desktop window, optionally loading an archive first.
 pub fn run(archive: Option<PathBuf>) -> ArchiveResult<()> {
+    let _ = logging::init();
     let (settings, settings_path) = load_user_settings();
     i18n::install(settings.ui.language);
     let (width, height) = settings.ui.window_size();

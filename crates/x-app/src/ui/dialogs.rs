@@ -9,8 +9,8 @@ use x_archive::{CreateOptions, OperationKind, Password};
 use super::XApp;
 use super::archive::FormatOption;
 use super::format::{entry_icon, format_bytes, format_duration, format_speed};
-use crate::integration;
 use crate::settings::{LanguagePreference, OverwriteSetting, SettingsFile, ThemePreference};
+use crate::{integration, logging};
 
 /// Settings captured when the extract dialog opens.
 pub struct ExtractDialog {
@@ -665,6 +665,7 @@ impl XApp {
         let mut restore = false;
         let mut register_integration = false;
         let mut remove_integration = false;
+        let mut open_log = false;
         {
             let settings = &mut self.settings;
             let method_options = std::iter::once((
@@ -765,6 +766,24 @@ impl XApp {
                                 t!("settings-show-path").to_string(),
                             )
                             .changed();
+                        ui.field(t!("settings-log-file").to_string())
+                            .children(|ui| {
+                                ui.row().w_fill().gap(8).items_center().children(|ui| {
+                                    let label = logging::path().map_or_else(
+                                        || t!("settings-log-unavailable").to_string(),
+                                        |path| path.display().to_string(),
+                                    );
+                                    ui.text(label).text_sm().muted().truncate().w_fill();
+                                    if ui
+                                        .button(t!("settings-open-log"))
+                                        .outline()
+                                        .small()
+                                        .clicked()
+                                    {
+                                        open_log = true;
+                                    }
+                                });
+                            });
                     });
                     ui.card().children(|ui| {
                         ui.heading(t!("settings-compression").to_string());
@@ -891,7 +910,11 @@ impl XApp {
         }
         if register_integration {
             match integration::install_file_manager_integration() {
-                Ok(_) => {
+                Ok(path) => {
+                    logging::info(format_args!(
+                        "file manager integration registered: {}",
+                        path.display()
+                    ));
                     self.set_status(t!("settings-integration-registered").to_string());
                     self.toast = Some((self.status.clone(), false));
                 }
@@ -903,12 +926,19 @@ impl XApp {
         if remove_integration {
             match integration::remove_file_manager_integration() {
                 Ok(()) => {
+                    logging::info(format_args!("file manager integration removed"));
                     self.set_status(t!("settings-integration-removed").to_string());
                     self.toast = Some((self.status.clone(), false));
                 }
                 Err(error) => {
                     self.set_error(t!("settings-integration-failed", message = error).to_string());
                 }
+            }
+        }
+        if open_log && let Some(path) = logging::path() {
+            logging::info(format_args!("open log folder {}", path.display()));
+            if let Err(error) = integration::open_containing_folder(&path) {
+                self.set_error(t!("error-open-location", message = error.to_string()).to_string());
             }
         }
         if !ui.is_dialog_open("settings-dialog") {

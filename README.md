@@ -43,7 +43,7 @@ archive. Drag archives or files onto the window to open or create archives.
 ## Documentation
 
 - [Using x](docs/usage.md): desktop interface, drag and drop, shortcuts, file
-  manager integration, and command-line examples.
+  manager integration, command-line examples, and diagnostics.
 - [Development](docs/development.md): building, packaging, workspace layout,
   and the archive engine.
 - [Third-party notices](THIRD_PARTY_NOTICES.md)

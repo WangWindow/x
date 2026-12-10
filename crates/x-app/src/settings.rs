@@ -313,16 +313,22 @@ pub enum SettingsError {
     InvalidValue(String),
 }
 
-/// Loads desktop settings and returns the path for future saves.
-pub fn load_user_settings() -> (SettingsFile, Option<PathBuf>) {
+/// Returns the x configuration directory used for settings and logs.
+pub(crate) fn settings_directory() -> Option<PathBuf> {
     let root = env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
-        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")));
-    let Some(root) = root else {
+        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))?;
+    Some(root.join("x"))
+}
+
+/// Loads desktop settings and returns the path for future saves.
+pub fn load_user_settings() -> (SettingsFile, Option<PathBuf>) {
+    let Some(directory) = settings_directory() else {
         return (SettingsFile::default(), None);
     };
-    let path = root.join("x/settings.toml");
+    let path = directory.join("settings.toml");
+    let root = directory.parent().unwrap_or_else(|| Path::new("."));
     let settings = match load_settings(&path) {
         Ok(settings) => settings,
         Err(SettingsError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
