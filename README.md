@@ -39,9 +39,8 @@ x --gui backup.7z         # open an archive in the browser
 x list archive.zip        # list from the terminal
 ```
 
-The interface follows Bandizip: `Ctrl+E` extracts, `Ctrl+Shift+C` extracts to the
-current folder, `Ctrl+Shift+S` uses smart extraction, and `F4` closes the
-archive. Drag archives or files onto the window to open or create archives.
+The interface follows Bandizip: `Ctrl+E` opens the extract dialog, `Ctrl+T`
+tests the archive, and `F4` closes it. Drag archives or files onto the window to open or create archives.
 
 ## Documentation
 

@@ -18,9 +18,6 @@ pub(super) enum BrowserAction {
     NewArchive,
     OpenEntry,
     Extract,
-    ExtractHere,
-    ExtractHereSmart,
-    ExtractNamedFolder,
     Test,
     OpenLocation,
     CopyNames,
@@ -31,7 +28,6 @@ pub(super) enum BrowserAction {
     SelectAll,
     ToggleFolderPane,
     ToggleArchivePath,
-    ToggleCompact,
     About,
     Quit,
 }
@@ -131,29 +127,6 @@ impl XApp {
                     action = Some(BrowserAction::Extract);
                 }
                 if ui
-                    .menu_item(t!("menu-extract-here"))
-                    .shortcut(Shortcut::command('c').shift())
-                    .disabled(!has_archive || busy)
-                    .clicked()
-                {
-                    action = Some(BrowserAction::ExtractHere);
-                }
-                if ui
-                    .menu_item(t!("menu-extract-smart"))
-                    .shortcut(Shortcut::command('s').shift())
-                    .disabled(!has_archive || busy)
-                    .clicked()
-                {
-                    action = Some(BrowserAction::ExtractHereSmart);
-                }
-                if ui
-                    .menu_item(t!("menu-extract-named"))
-                    .disabled(!has_archive || busy)
-                    .clicked()
-                {
-                    action = Some(BrowserAction::ExtractNamedFolder);
-                }
-                if ui
                     .menu_item(t!("menu-test"))
                     .shortcut(Shortcut::command('t'))
                     .disabled(!has_archive || busy)
@@ -229,13 +202,6 @@ impl XApp {
                     .clicked()
                 {
                     action = Some(BrowserAction::ToggleArchivePath);
-                }
-                if ui
-                    .menu_item(t!("menu-compact"))
-                    .checked(self.settings.ui.compact_layout)
-                    .clicked()
-                {
-                    action = Some(BrowserAction::ToggleCompact);
                 }
                 ui.menu_separator();
                 if ui
@@ -338,41 +304,6 @@ impl XApp {
             ) {
                 action = Some(BrowserAction::Extract);
             }
-            let extract_menu = ui
-                .button(t!("action-extract-more"))
-                .icon(IconName::ChevronDown)
-                .small()
-                .ghost()
-                .icon_only()
-                .tooltip(t!("action-extract-more").to_string())
-                .disabled(!has_archive || busy)
-                .response();
-            ui.dropdown_menu(&extract_menu).children(|ui| {
-                if ui
-                    .menu_item(t!("menu-extract"))
-                    .shortcut(Shortcut::command('e'))
-                    .clicked()
-                {
-                    action = Some(BrowserAction::Extract);
-                }
-                if ui
-                    .menu_item(t!("menu-extract-here"))
-                    .shortcut(Shortcut::command('c').shift())
-                    .clicked()
-                {
-                    action = Some(BrowserAction::ExtractHere);
-                }
-                if ui
-                    .menu_item(t!("menu-extract-smart"))
-                    .shortcut(Shortcut::command('s').shift())
-                    .clicked()
-                {
-                    action = Some(BrowserAction::ExtractHereSmart);
-                }
-                if ui.menu_item(t!("menu-extract-named")).clicked() {
-                    action = Some(BrowserAction::ExtractNamedFolder);
-                }
-            });
             if toolbar_button(
                 ui,
                 t!("action-test"),
@@ -658,14 +589,9 @@ impl XApp {
             TableColumn::new(&titles[3]).w(128).sortable(),
             TableColumn::new(&titles[4]).w(76),
         ];
-        let row_height = if self.settings.ui.compact_layout {
-            24
-        } else {
-            28
-        };
         let table = ui
             .table(&columns, rows.len())
-            .row_height(row_height)
+            .row_height(28)
             .h_fill()
             .selection(&mut selection)
             .sort(&mut self.sort)
@@ -727,29 +653,6 @@ impl XApp {
                 .clicked()
             {
                 action = Some(BrowserAction::Extract);
-            }
-            if ui
-                .menu_item(t!("menu-extract-here"))
-                .shortcut(Shortcut::command('c').shift())
-                .disabled(self.job.is_some())
-                .clicked()
-            {
-                action = Some(BrowserAction::ExtractHere);
-            }
-            if ui
-                .menu_item(t!("menu-extract-smart"))
-                .shortcut(Shortcut::command('s').shift())
-                .disabled(self.job.is_some())
-                .clicked()
-            {
-                action = Some(BrowserAction::ExtractHereSmart);
-            }
-            if ui
-                .menu_item(t!("menu-extract-named"))
-                .disabled(self.job.is_some())
-                .clicked()
-            {
-                action = Some(BrowserAction::ExtractNamedFolder);
             }
             ui.menu_separator();
             if ui
@@ -887,9 +790,6 @@ impl XApp {
             BrowserAction::NewArchive => self.open_compress_dialog(ui, Vec::new()),
             BrowserAction::OpenEntry => self.open_selected(ui),
             BrowserAction::Extract => self.open_extract_dialog(ui),
-            BrowserAction::ExtractHere => self.quick_extract(ui, false),
-            BrowserAction::ExtractHereSmart => self.quick_extract(ui, true),
-            BrowserAction::ExtractNamedFolder => self.quick_extract_named(ui),
             BrowserAction::Test => self.start_test(ui),
             BrowserAction::OpenLocation => self.open_archive_location(),
             BrowserAction::CopyNames => self.copy_names(ui),
@@ -904,10 +804,6 @@ impl XApp {
             }
             BrowserAction::ToggleArchivePath => {
                 self.settings.ui.show_archive_path = !self.settings.ui.show_archive_path;
-                self.save_settings(ui);
-            }
-            BrowserAction::ToggleCompact => {
-                self.settings.ui.compact_layout = !self.settings.ui.compact_layout;
                 self.save_settings(ui);
             }
             BrowserAction::About => {

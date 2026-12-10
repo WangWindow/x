@@ -65,8 +65,6 @@ The shortcuts follow Bandizip:
 | Open archive | `Ctrl+O` |
 | New archive | `Ctrl+N` |
 | Extract file | `Ctrl+E` |
-| Extract to current folder | `Ctrl+Shift+C` |
-| Extract here (smart) | `Ctrl+Shift+S` |
 | Test archive | `Ctrl+T` |
 | Close archive | `F4` |
 | Find files | `Ctrl+F` |
@@ -77,15 +75,10 @@ The shortcuts follow Bandizip:
 | Settings | `Ctrl+,` |
 | Open archive location | `Ctrl+Shift+O` |
 
-The Extract toolbar button opens the dialog. Its arrow provides:
-
-- **Extract to Current Folder**: write directly into the archive's folder.
-- **Extract Here (Smart)**: create a safe subfolder only when needed.
-- **Extract to "Archive-Name" Folder**: always create a folder named after the
-  archive.
-
-The same actions are in the File menu and the table's context menu. Use
-**Extract File…** when you need a custom destination.
+The Extract toolbar button, **File → Extract File…**, and the table context
+menu open the same extract dialog. Choose the destination, whether a safe
+subfolder is created, and how existing paths are handled there. There are no
+separate quick-extract modes.
 
 ## File manager integration
 
@@ -136,9 +129,9 @@ x --gui archive.zip                   # open in the desktop interface
 
 When an encrypted archive needs a password and `-p` is omitted, x prompts on an
 interactive terminal. `--overwrite` accepts `error`, `replace`, `skip`, or
-`rename`; terminal extraction defaults to `rename` so existing files are kept.
-The engine detects archive content first, with the filename extension as a
-fallback, so renamed archives still open.
+`rename`; new settings default to `rename` in both the desktop and terminal so
+existing files are kept. The engine detects archive content first, with the
+filename extension as a fallback, so renamed archives still open.
 
 ## Diagnostics
 

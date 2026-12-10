@@ -47,8 +47,6 @@ pub struct UiSettings {
     pub theme: ThemePreference,
     /// Locale selection.
     pub language: LanguagePreference,
-    /// Use shorter archive rows.
-    pub compact_layout: bool,
     /// Keep the archive's host path in the breadcrumb.
     pub show_archive_path: bool,
     /// Show the folder tree beside the entry list.
@@ -68,7 +66,6 @@ impl Default for UiSettings {
         Self {
             theme: ThemePreference::System,
             language: LanguagePreference::System,
-            compact_layout: false,
             show_archive_path: true,
             show_folder_pane: true,
             recent_archives: Vec::new(),
@@ -134,10 +131,6 @@ impl LanguagePreference {
 pub struct ArchiveSettings {
     /// Handler identifier used when the output extension is not decisive.
     pub default_format: String,
-    /// Optional provider compression method.
-    pub compression_method: Option<String>,
-    /// Compression level from 0 to 9.
-    pub compression_level: u8,
     /// Verify the archive after creation.
     pub test_after_create: bool,
 }
@@ -146,8 +139,6 @@ impl Default for ArchiveSettings {
     fn default() -> Self {
         Self {
             default_format: String::from("zip"),
-            compression_method: None,
-            compression_level: 5,
             test_after_create: true,
         }
     }
@@ -157,8 +148,6 @@ impl Default for ArchiveSettings {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default)]
 pub struct ExtractionSettings {
-    /// Choose a safe, predictable directory from archive contents.
-    pub smart: bool,
     /// Behavior when a destination already exists.
     pub overwrite: OverwriteSetting,
     /// Restore safe timestamps and POSIX modes.
@@ -172,8 +161,7 @@ pub struct ExtractionSettings {
 impl Default for ExtractionSettings {
     fn default() -> Self {
         Self {
-            smart: true,
-            overwrite: OverwriteSetting::Error,
+            overwrite: OverwriteSetting::Rename,
             restore_metadata: true,
             open_after: false,
             delete_after: false,
@@ -186,13 +174,13 @@ impl Default for ExtractionSettings {
 #[serde(rename_all = "lowercase")]
 pub enum OverwriteSetting {
     /// Stop when a path already exists.
-    #[default]
     Error,
     /// Replace regular files and links.
     Replace,
     /// Leave existing paths untouched.
     Skip,
     /// Auto-rename conflicting files and top-level folders with a numbered suffix.
+    #[default]
     Rename,
 }
 
@@ -232,11 +220,6 @@ impl SettingsFile {
     pub fn validate(&self) -> Result<(), SettingsError> {
         if self.schema_version != SCHEMA_VERSION {
             return Err(SettingsError::UnsupportedSchema(self.schema_version));
-        }
-        if self.archive.compression_level > 9 {
-            return Err(SettingsError::InvalidValue(
-                "archive.compression_level must be between 0 and 9".to_owned(),
-            ));
         }
         if self.archive.default_format.trim().is_empty()
             || self

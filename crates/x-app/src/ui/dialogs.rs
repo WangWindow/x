@@ -40,7 +40,7 @@ impl ExtractDialog {
         Self {
             destination,
             selected,
-            smart: settings.extraction.smart,
+            smart: true,
             overwrite: settings.extraction.overwrite,
             restore_metadata: settings.extraction.restore_metadata,
             open_after: settings.extraction.open_after,
@@ -86,10 +86,6 @@ pub struct CompressDialog {
     pub output_is_auto: bool,
     /// Index into the writable formats.
     pub format_index: usize,
-    /// Compression level from 0 to 9.
-    pub level: u8,
-    /// Index into the current format's methods, with 0 meaning the default.
-    pub method_index: usize,
     /// Optional archive password.
     pub password: String,
     /// Encrypt file names when the format supports it.
@@ -120,21 +116,6 @@ impl CompressDialog {
                     .eq_ignore_ascii_case(&settings.archive.default_format)
             })
             .unwrap_or(0);
-        let method_index = formats
-            .get(format_index)
-            .and_then(|format| {
-                settings
-                    .archive
-                    .compression_method
-                    .as_ref()
-                    .and_then(|method| {
-                        format
-                            .methods
-                            .iter()
-                            .position(|candidate| candidate == method)
-                    })
-            })
-            .map_or(0, |index| index + 1);
         let sources = sources
             .into_iter()
             .map(|source| paths::absolute(&source))
@@ -154,8 +135,6 @@ impl CompressDialog {
             output: output.display().to_string(),
             output_is_auto: true,
             format_index,
-            level: settings.archive.compression_level,
-            method_index,
             password: String::new(),
             encrypt_headers: false,
             solid: false,
@@ -199,24 +178,6 @@ impl CompressDialog {
     #[must_use]
     pub fn format<'a>(&self, formats: &'a [FormatOption]) -> Option<&'a FormatOption> {
         formats.get(self.format_index)
-    }
-
-    /// Returns the selected compression method, or `None` for the provider default.
-    #[must_use]
-    pub fn method(&self, formats: &[FormatOption]) -> Option<String> {
-        let format = self.format(formats)?;
-        if self.method_index == 0 {
-            None
-        } else {
-            format.methods.get(self.method_index - 1).cloned()
-        }
-    }
-
-    /// Number of method choices, including the default.
-    #[must_use]
-    pub fn method_count(&self, formats: &[FormatOption]) -> usize {
-        self.format(formats)
-            .map_or(1, |format| format.methods.len() + 1)
     }
 }
 
@@ -479,15 +440,13 @@ impl XApp {
             };
             let title = t!("compress-title").to_string();
             let sources_label = t!("compress-sources").to_string();
+            let add_label = t!("compress-add").to_string();
             let add_files = t!("compress-add-files").to_string();
             let add_folder = t!("compress-add-folder").to_string();
             let no_sources = t!("compress-no-sources").to_string();
             let output_label = t!("compress-output").to_string();
             let browse_label = t!("compress-browse").to_string();
             let format_label = t!("compress-format").to_string();
-            let level_label_text = t!("compress-level").to_string();
-            let method_label = t!("compress-method").to_string();
-            let method_default = t!("compress-method-default").to_string();
             let password_label = t!("compress-password").to_string();
             let password_hint = t!("compress-password-placeholder").to_string();
             let headers_label = t!("compress-encrypt-headers").to_string();
@@ -496,31 +455,6 @@ impl XApp {
             let advanced_label = t!("compress-advanced").to_string();
             let cancel_label = t!("action-cancel").to_string();
             let create_label = t!("compress-button").to_string();
-            let levels = [
-                (0, t!("level-store").to_string()),
-                (1, t!("level-fastest").to_string()),
-                (3, t!("level-fast").to_string()),
-                (5, t!("level-normal").to_string()),
-                (7, t!("level-maximum").to_string()),
-                (9, t!("level-ultra").to_string()),
-            ];
-            let method_options = dialog
-                .format(&formats)
-                .map(|format| {
-                    std::iter::once((0, method_default.clone()))
-                        .chain(
-                            format
-                                .methods
-                                .iter()
-                                .enumerate()
-                                .map(|(index, method)| (index + 1, method.clone())),
-                        )
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_else(|| vec![(0, method_default.clone())]);
-            if dialog.method_index >= method_options.len() {
-                dialog.method_index = 0;
-            }
             let sources_summary = t!(
                 "source-summary",
                 count = dialog.sources.len(),
@@ -578,14 +512,14 @@ impl XApp {
                                         }
                                     });
                             }
-                            ui.row().gap(8).children(|ui| {
-                                if ui
-                                    .button(add_files)
-                                    .outline()
-                                    .small()
-                                    .icon(IconName::FilePlus)
-                                    .clicked()
-                                {
+                            let add = ui
+                                .button(add_label)
+                                .outline()
+                                .small()
+                                .icon(IconName::FilePlus)
+                                .response();
+                            ui.dropdown_menu(&add).children(|ui| {
+                                if ui.menu_item(add_files).clicked() {
                                     ui.show_file_dialog(
                                         "compress-add-files",
                                         with_directory(
@@ -594,13 +528,7 @@ impl XApp {
                                         ),
                                     );
                                 }
-                                if ui
-                                    .button(add_folder)
-                                    .outline()
-                                    .small()
-                                    .icon(IconName::FolderPlus)
-                                    .clicked()
-                                {
+                                if ui.menu_item(add_folder).clicked() {
                                     ui.show_file_dialog(
                                         "compress-add-folders",
                                         with_directory(
@@ -639,27 +567,19 @@ impl XApp {
                                 }
                             });
                         });
-                        ui.row().w_fill().gap(12).children(|ui| {
-                            ui.field(format_label).children(|ui| {
-                                if ui
-                                    .select(&mut dialog.format_index, &format_options)
-                                    .w_fill()
-                                    .changed()
-                                {
-                                    if dialog.output_is_auto {
-                                        dialog.refresh_output(&formats);
-                                    } else if let Some(format) = formats.get(dialog.format_index) {
-                                        dialog.output =
-                                            replace_extension(&dialog.output, &format.extension);
-                                    }
-                                    if dialog.method_index >= dialog.method_count(&formats) {
-                                        dialog.method_index = 0;
-                                    }
+                        ui.field(format_label).children(|ui| {
+                            if ui
+                                .select(&mut dialog.format_index, &format_options)
+                                .w_fill()
+                                .changed()
+                            {
+                                if dialog.output_is_auto {
+                                    dialog.refresh_output(&formats);
+                                } else if let Some(format) = formats.get(dialog.format_index) {
+                                    dialog.output =
+                                        replace_extension(&dialog.output, &format.extension);
                                 }
-                            });
-                            ui.field(level_label_text).children(|ui| {
-                                ui.select(&mut dialog.level, &levels).w_fill();
-                            });
+                            }
                         });
                         ui.field(password_label).children(|ui| {
                             ui.text_input(&mut dialog.password)
@@ -669,10 +589,6 @@ impl XApp {
                                 .w_fill();
                         });
                         ui.collapsible(advanced_label).children(|ui| {
-                            ui.field(method_label).children(|ui| {
-                                ui.select(&mut dialog.method_index, &method_options)
-                                    .w_fill();
-                            });
                             ui.switch(&mut dialog.encrypt_headers, headers_label)
                                 .disabled(dialog.password.is_empty());
                             ui.switch(&mut dialog.solid, solid_label);
@@ -766,8 +682,6 @@ impl XApp {
             }
             return;
         }
-        let method = dialog.method(&formats);
-        let level = dialog.level;
         let password =
             (!dialog.password.is_empty()).then(|| Password::new(dialog.password.clone()));
         let encrypt_headers = dialog.encrypt_headers && password.is_some();
@@ -777,8 +691,8 @@ impl XApp {
         self.dialogs.compress_open = false;
         ui.close_dialog("compress-dialog");
         let options = CreateOptions {
-            compression_method: method,
-            compression_level: Some(u32::from(level)),
+            compression_method: None,
+            compression_level: None,
             password,
             solid: solid.then_some(true),
             header_encryption: encrypt_headers,
@@ -812,42 +726,6 @@ impl XApp {
         let mut open_log = false;
         {
             let settings = &mut self.settings;
-            let method_options = std::iter::once((
-                String::from("default"),
-                t!("compress-method-default").to_string(),
-            ))
-            .chain(
-                formats
-                    .iter()
-                    .find(|format| {
-                        format
-                            .id
-                            .as_str()
-                            .eq_ignore_ascii_case(&settings.archive.default_format)
-                    })
-                    .map(|format| {
-                        format
-                            .methods
-                            .iter()
-                            .map(|method| (method.clone(), method.clone()))
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default(),
-            )
-            .collect::<Vec<_>>();
-            let mut method_value = settings
-                .archive
-                .compression_method
-                .clone()
-                .unwrap_or_else(|| String::from("default"));
-            let levels = [
-                (0u8, t!("level-store").to_string()),
-                (1, t!("level-fastest").to_string()),
-                (3, t!("level-fast").to_string()),
-                (5, t!("level-normal").to_string()),
-                (7, t!("level-maximum").to_string()),
-                (9, t!("level-ultra").to_string()),
-            ];
             let themes = [
                 (ThemePreference::System, t!("theme-system").to_string()),
                 (ThemePreference::Light, t!("theme-light").to_string()),
@@ -895,12 +773,6 @@ impl XApp {
                             });
                         changed |= ui
                             .checkbox(
-                                &mut settings.ui.compact_layout,
-                                t!("settings-compact").to_string(),
-                            )
-                            .changed();
-                        changed |= ui
-                            .checkbox(
                                 &mut settings.ui.show_folder_pane,
                                 t!("settings-show-tree").to_string(),
                             )
@@ -939,18 +811,6 @@ impl XApp {
                                     .w_fill()
                                     .changed();
                             });
-                        ui.field(t!("settings-level").to_string()).children(|ui| {
-                            changed |= ui
-                                .select(&mut settings.archive.compression_level, &levels)
-                                .w_fill()
-                                .changed();
-                        });
-                        ui.field(t!("settings-method").to_string()).children(|ui| {
-                            changed |= ui
-                                .select(&mut method_value, &method_options)
-                                .w_fill()
-                                .changed();
-                        });
                         changed |= ui
                             .checkbox(
                                 &mut settings.archive.test_after_create,
@@ -960,12 +820,6 @@ impl XApp {
                     });
                     ui.card().children(|ui| {
                         ui.heading(t!("settings-extraction").to_string());
-                        changed |= ui
-                            .checkbox(
-                                &mut settings.extraction.smart,
-                                t!("settings-smart").to_string(),
-                            )
-                            .changed();
                         ui.field(t!("settings-overwrite").to_string())
                             .children(|ui| {
                                 changed |= ui
@@ -1047,11 +901,6 @@ impl XApp {
                     }
                 });
             });
-            if method_value == "default" {
-                settings.archive.compression_method = None;
-            } else {
-                settings.archive.compression_method = Some(method_value);
-            }
         }
         if register_integration {
             match integration::install_file_manager_integration() {

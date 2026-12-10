@@ -356,83 +356,6 @@ impl XApp {
         self.dialogs.extract_open = false;
     }
 
-    fn quick_extract(&mut self, ui: &mut Ui<'_>, smart: bool) {
-        if self.is_busy() {
-            return;
-        }
-        let Some(archive) = self.archive.clone() else {
-            self.set_error(t!("extract-no-archive").to_string());
-            return;
-        };
-        let base = paths::archive_folder(&archive.path);
-        let overwrite = self.settings.extraction.overwrite;
-        let layout = match archive::plan_extract_layout(
-            &archive,
-            &self.selected,
-            &base,
-            smart,
-            overwrite == OverwriteSetting::Rename,
-        ) {
-            Ok(layout) => layout,
-            Err(error) => {
-                self.set_error(error.to_string());
-                return;
-            }
-        };
-        self.start_extract_request(
-            ui,
-            archive,
-            layout.destination,
-            self.selected.clone(),
-            overwrite,
-            self.settings.extraction.restore_metadata,
-            None,
-            false,
-        );
-    }
-
-    fn quick_extract_named(&mut self, ui: &mut Ui<'_>) {
-        if self.is_busy() {
-            return;
-        }
-        let Some(archive) = self.archive.clone() else {
-            self.set_error(t!("extract-no-archive").to_string());
-            return;
-        };
-        let parent = paths::archive_folder(&archive.path);
-        let stem = archive
-            .path
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .filter(|stem| !stem.is_empty())
-            .unwrap_or("archive");
-        let mut destination = parent.join(stem);
-        if std::fs::symlink_metadata(&destination).is_ok() {
-            for index in 1..10_000 {
-                let candidate = parent.join(format!("{stem}_{index}"));
-                if std::fs::symlink_metadata(&candidate).is_err() {
-                    destination = candidate;
-                    break;
-                }
-            }
-        }
-        logging::info(format_args!(
-            "extract archive {} to named folder {}",
-            archive.path.display(),
-            destination.display()
-        ));
-        self.start_extract_request(
-            ui,
-            archive,
-            destination,
-            self.selected.clone(),
-            self.settings.extraction.overwrite,
-            self.settings.extraction.restore_metadata,
-            None,
-            false,
-        );
-    }
-
     #[allow(clippy::too_many_arguments)]
     fn start_extract_request(
         &mut self,
@@ -879,10 +802,6 @@ impl XApp {
         }
         if ui.shortcut_pressed(Shortcut::command('o').shift()) && self.archive.is_some() {
             self.open_archive_location();
-        } else if ui.shortcut_pressed(Shortcut::command('c').shift()) && self.archive.is_some() {
-            self.quick_extract(ui, false);
-        } else if ui.shortcut_pressed(Shortcut::command('s').shift()) && self.archive.is_some() {
-            self.quick_extract(ui, true);
         } else if ui.shortcut_pressed(Shortcut::command('t')) && self.archive.is_some() {
             self.start_test(ui);
         } else if ui.key_pressed(Key::F4) && self.archive.is_some() {
