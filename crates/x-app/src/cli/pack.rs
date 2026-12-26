@@ -1,6 +1,8 @@
 //! Resolve creation options and publish the archive.
 
-use super::{password::PasswordArgs, require_format};
+use super::{password::PasswordArgs, progress::Progress, require_format};
+use crate::display::format_bytes;
+use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
 use x_archive::{
     ArchiveEngine, ArchiveError, ArchiveFormatId, ArchiveResult, CreateOptions, FormatCapability,
@@ -40,6 +42,8 @@ pub(super) struct PackArgs {
     encrypt_headers: bool,
     #[command(flatten)]
     pub(super) password: PasswordArgs,
+    #[command(flatten)]
+    progress: Progress,
 }
 
 pub(super) fn parse_volume_size(value: &str) -> Result<u64, String> {
@@ -97,24 +101,26 @@ pub(super) fn pack_archive(engine: &ArchiveEngine, args: PackArgs) -> ArchiveRes
     } else {
         archive_path.clone()
     };
-    let report = create_file(
-        sources,
-        archive_path,
-        format,
-        create,
-        args.test,
-        &x_archive::ArchiveOptions::default(),
+    let report = args.progress.run(
+        "Packing",
+        None,
+        x_archive::ArchiveOptions::default(),
+        |options| create_file(sources, archive_path, format, create, args.test, options),
     )?;
     for warning in &report.warnings {
         err!("warning: {warning}");
     }
+    let size = if io::stdout().is_terminal() {
+        format_bytes(report.bytes_written)
+    } else {
+        format!("{} bytes", report.bytes_written)
+    };
     out!(
-        "packed: {} ({}, {} bytes)",
+        "packed: {} ({}, {size})",
         published.display(),
         report
             .format
             .unwrap_or_else(|| { ArchiveFormatId::new("unknown") }),
-        report.bytes_written
     );
     Ok(())
 }

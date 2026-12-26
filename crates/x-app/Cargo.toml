@@ -16,6 +16,7 @@ x-archive = { workspace = true }
 
 clap = { workspace = true }
 rpassword = { workspace = true }
+rustix = { workspace = true, features = ["termios"] }
 
 [lints]
 workspace = true

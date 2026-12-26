@@ -54,9 +54,17 @@ impl<'a> CallbackCommon<'a> {
         ffi::PULP7Z_CALLBACK_ERROR
     }
 
-    fn progress(&mut self, total: u64, completed: u64, _phase: u32) -> i32 {
-        if let Err(error) = self.context.check_cancelled() {
-            return self.fail(error);
+    fn check_cancelled(&mut self) -> i32 {
+        match self.context.check_cancelled() {
+            Ok(()) => ffi::PULP7Z_OK,
+            Err(error) => self.fail(error),
+        }
+    }
+
+    fn progress(&mut self, total: u64, completed: u64) -> i32 {
+        let status = self.check_cancelled();
+        if status != ffi::PULP7Z_OK {
+            return status;
         }
         let now = Instant::now();
         let delta = completed.saturating_sub(self.last_reported_completed);
@@ -628,7 +636,7 @@ unsafe fn extract_write_inner(
                 .report
                 .bytes_written
                 .saturating_add(count as u64);
-            ffi::PULP7Z_OK
+            state.common.progress(0, state.common.report.bytes_written)
         }
         Ok(_) => state.common.fail(ArchiveError::Internal(
             "writer returned too many bytes".to_owned(),
@@ -694,14 +702,14 @@ unsafe extern "C" fn list_progress(
     user: *mut c_void,
     total: u64,
     completed: u64,
-    phase: u32,
+    _phase: u32,
 ) -> i32 {
     callback_status(
         catch_unwind(AssertUnwindSafe(|| unsafe {
             let Some(state) = user.cast::<ListState<'static>>().as_mut() else {
                 return ffi::PULP7Z_INVALID_ARGUMENT;
             };
-            state.common.progress(total, completed, phase)
+            state.common.progress(total, completed)
         })),
         user,
         CallbackKind::List,
@@ -712,14 +720,20 @@ unsafe extern "C" fn extract_progress(
     user: *mut c_void,
     total: u64,
     completed: u64,
-    phase: u32,
+    _phase: u32,
 ) -> i32 {
     callback_status(
         catch_unwind(AssertUnwindSafe(|| unsafe {
             let Some(state) = user.cast::<ExtractState<'static>>().as_mut() else {
                 return ffi::PULP7Z_INVALID_ARGUMENT;
             };
-            state.common.progress(total, completed, phase)
+            // Extraction counts successful sink writes. Native stream counters
+            // can include opening the archive or restart at each solid block.
+            if state.test_mode {
+                state.common.progress(total, completed)
+            } else {
+                state.common.check_cancelled()
+            }
         })),
         user,
         CallbackKind::Extract,
@@ -1019,7 +1033,7 @@ unsafe fn source_read_inner(
             }
             unsafe { *processed = count as u32 };
             state.common.report.bytes_read = total_bytes;
-            ffi::PULP7Z_OK
+            state.common.progress(0, total_bytes)
         }
         Ok(_) => state.common.fail(ArchiveError::Internal(
             "source reader returned too many bytes".to_owned(),
@@ -1030,9 +1044,9 @@ unsafe fn source_read_inner(
 
 unsafe extern "C" fn source_progress(
     user: *mut c_void,
-    total: u64,
-    completed: u64,
-    phase: u32,
+    _total: u64,
+    _completed: u64,
+    _phase: u32,
 ) -> i32 {
     callback_status(
         catch_unwind(AssertUnwindSafe(|| unsafe {
@@ -1043,7 +1057,8 @@ unsafe extern "C" fn source_progress(
             let Some(state) = user.cast::<SourceState<'static>>().as_mut() else {
                 return ffi::PULP7Z_INVALID_ARGUMENT;
             };
-            state.common.progress(total, completed, phase)
+            // The source readers already count bytes across all encoder threads.
+            state.common.check_cancelled()
         })),
         user,
         CallbackKind::Source,
@@ -1377,23 +1392,20 @@ mod tests {
         });
         let mut common = CallbackCommon::new(&context, OperationKind::Extract);
 
-        assert_eq!(common.progress(2 * 1024 * 1024, 0, 1), ffi::PULP7Z_OK);
+        assert_eq!(common.progress(2 * 1024 * 1024, 0), ffi::PULP7Z_OK);
         common.last_progress_at = Some(std::time::Instant::now());
+        assert_eq!(common.progress(2 * 1024 * 1024, 512 * 1024), ffi::PULP7Z_OK);
         assert_eq!(
-            common.progress(2 * 1024 * 1024, 512 * 1024, 1),
-            ffi::PULP7Z_OK
-        );
-        assert_eq!(
-            common.progress(2 * 1024 * 1024, 1024 * 1024, 1),
+            common.progress(2 * 1024 * 1024, 1024 * 1024),
             ffi::PULP7Z_OK
         );
         common.last_progress_at = Some(std::time::Instant::now());
         assert_eq!(
-            common.progress(2 * 1024 * 1024, 1536 * 1024, 1),
+            common.progress(2 * 1024 * 1024, 1536 * 1024),
             ffi::PULP7Z_OK
         );
         assert_eq!(
-            common.progress(2 * 1024 * 1024, 2 * 1024 * 1024, 1),
+            common.progress(2 * 1024 * 1024, 2 * 1024 * 1024),
             ffi::PULP7Z_OK
         );
 
@@ -1425,7 +1437,7 @@ mod tests {
         let mut common = CallbackCommon::new(&context, OperationKind::Extract);
 
         assert_eq!(
-            common.progress(10 * 1024 * 1024, 1, 1),
+            common.progress(10 * 1024 * 1024, 1),
             ffi::PULP7Z_CALLBACK_ERROR
         );
         assert!(common.error.is_some());
@@ -1440,11 +1452,11 @@ mod tests {
         });
         let mut common = CallbackCommon::new(&context, OperationKind::Extract);
 
-        common.progress(4 * 1024 * 1024, 0, 1);
+        common.progress(4 * 1024 * 1024, 0);
         common.last_progress_at = Some(std::time::Instant::now());
-        common.progress(4 * 1024 * 1024, 4 * 1024 * 1024, 1);
+        common.progress(4 * 1024 * 1024, 4 * 1024 * 1024);
         common.last_progress_at = Some(std::time::Instant::now());
-        common.progress(2 * 1024 * 1024, 2 * 1024 * 1024, 1);
+        common.progress(2 * 1024 * 1024, 2 * 1024 * 1024);
 
         let bytes = events
             .lock()

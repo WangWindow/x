@@ -12,8 +12,10 @@ macro_rules! err {
     };
 }
 
+mod list;
 mod pack;
 mod password;
+mod progress;
 mod read;
 #[cfg(test)]
 mod tests;
@@ -38,6 +40,7 @@ Examples:
   x pack notes photos -o backup.zip
   x unpack backup.zip -o restored
   x list backup.zip
+  x ls -l backup.zip
 
 x ARCHIVE is short for x unpack ARCHIVE.
 Run x <COMMAND> --help for options, or x --version for the version.";
@@ -53,7 +56,7 @@ Run x <COMMAND> --help for options, or x --version for the version.";
     override_usage = "x <COMMAND> [OPTIONS]\n       x <ARCHIVE> [OPTIONS]",
     args_conflicts_with_subcommands = true,
     group(ArgGroup::new("unpack-options")
-        .args(["output", "here", "smart", "overwrite", "format", "password", "password_stdin"])
+        .args(["output", "here", "smart", "overwrite", "format", "password", "password_stdin", "progress"])
         .multiple(true)
         .requires("archive"))
 )]
@@ -86,14 +89,13 @@ enum Command {
         #[command(flatten)]
         options: UnpackOptions,
     },
-    /// List archive contents.
+    /// Show the archive as a directory tree.
     #[command(visible_alias = "ls")]
     List {
         /// Archive to inspect.
         archive: PathBuf,
-        /// Print one entry name per line.
-        #[arg(short = '1', long)]
-        names_only: bool,
+        #[command(flatten)]
+        style: list::ListStyle,
         #[command(flatten)]
         options: ReadOptions,
     },
@@ -133,8 +135,8 @@ pub fn run(cli: Cli) -> ArchiveResult<()> {
         Command::List {
             archive,
             options,
-            names_only,
-        } => read::list_archive(&archive, options, names_only),
+            style,
+        } => list::list_archive(&archive, options, style),
         Command::Test { archive, options } => read::test_archive(&archive, options),
         Command::Detect { archive } => read::detect_archive(&archive),
         Command::Formats => read::print_formats(&engine()?),

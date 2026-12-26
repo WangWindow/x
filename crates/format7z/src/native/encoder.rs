@@ -106,7 +106,7 @@ fn run_update(
             "multi-volume output is not implemented by the Format7zF Rust bridge",
         ));
     }
-    let entries = collect_entries(source, context)?;
+    let (entries, total_bytes) = collect_entries(source, context)?;
     let count = u32::try_from(entries.len())
         .map_err(|_| ArchiveError::invalid_input("source contains too many entries"))?;
     let class_id = descriptor.class_id.ok_or_else(|| {
@@ -150,7 +150,7 @@ fn run_update(
     };
     context.report(crate::ProgressEvent::Started {
         operation,
-        total_bytes: None,
+        total_bytes: Some(total_bytes),
     });
     let mut native_error = ffi::Pulp7zError::default();
     let status = {
@@ -193,7 +193,7 @@ fn run_update(
 fn collect_entries(
     source: &mut dyn EntrySource,
     context: &OperationContext,
-) -> ArchiveResult<Vec<crate::ArchiveEntry>> {
+) -> ArchiveResult<(Vec<crate::ArchiveEntry>, u64)> {
     let mut entries = Vec::new();
     let mut total_bytes = 0_u64;
     loop {
@@ -242,5 +242,5 @@ fn collect_entries(
         }
         entries.push(entry);
     }
-    Ok(entries)
+    Ok((entries, total_bytes))
 }

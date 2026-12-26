@@ -4,8 +4,9 @@ The workspace separates the command-line interface from the archive engine.
 
 - [x-app](../crates/x-app/src/cli.rs) parses arguments and runs the `x`
   executable. [Packing](../crates/x-app/src/cli/pack.rs),
-  [unpacking](../crates/x-app/src/cli/unpack.rs), [inspection](../crates/x-app/src/cli/read.rs)
-  and [password handling](../crates/x-app/src/cli/password.rs) are separate modules.
+  [unpacking](../crates/x-app/src/cli/unpack.rs), [list views](../crates/x-app/src/cli/list.rs),
+  [progress](../crates/x-app/src/cli/progress.rs) and
+  [password handling](../crates/x-app/src/cli/password.rs) are separate modules.
 - [x-archive](../crates/x-archive/src/lib.rs) provides path-based operations,
   extraction policies, numbered volumes and atomic output.
 - [format7z](../crates/format7z/src/lib.rs) wraps the embedded 7-Zip SDK
@@ -49,6 +50,12 @@ or `test_archive_path` for a known password. Use `create_new_archive` for custom
 compression settings with atomic protection against an existing output,
 or `create_archive` for deliberate replacement. Build the API reference with
 `cargo doc -p x-archive --no-deps`.
+
+To show extraction progress, call `load_archive` once and use
+`LoadedArchive::unpacked_size` as the total for `LoadedArchive::extract_to`.
+With `ArchiveOptions::with_progress`, creation reports the source size in
+`ProgressEvent::Started`. Treat `Finished` as the end of the engine operation.
+The path operation can still fail during verification or final output.
 
 Set `CreateOptions::volume_size` in bytes and pass a base name ending in
 `.zip` or `.7z` to either path-based creation function. The [writer](../crates/x-archive/src/volumes/writer.rs)

@@ -1,12 +1,9 @@
 //! Inspect and verify archives.
 
 use super::{engine, password::PasswordArgs, require_format};
-use crate::display::{format_bytes, format_timestamp};
 use std::path::Path;
 use std::sync::Arc;
-use x_archive::{
-    ArchiveEngine, ArchiveEntry, ArchiveError, ArchiveFormatId, ArchiveOptions, ArchiveResult,
-};
+use x_archive::{ArchiveEngine, ArchiveError, ArchiveFormatId, ArchiveOptions, ArchiveResult};
 
 pub(super) fn print_formats(engine: &ArchiveEngine) -> ArchiveResult<()> {
     out!(
@@ -63,21 +60,6 @@ impl ReadOptions {
     }
 }
 
-fn print_entry(entry: &ArchiveEntry) {
-    out!(
-        "{:?}\t{}\t{}\t{}\t{}",
-        entry.kind,
-        entry.size.map_or_else(|| "-".to_owned(), format_bytes),
-        entry
-            .packed_size
-            .map_or_else(|| "-".to_owned(), format_bytes),
-        entry
-            .modified
-            .map_or_else(|| "-".to_owned(), format_timestamp),
-        entry.name
-    );
-}
-
 pub(super) fn detect_archive(path: &Path) -> ArchiveResult<()> {
     match x_archive::detect_archive(path, &x_archive::ArchiveOptions::default())? {
         x_archive::DetectionResult::Detected(candidate) => {
@@ -99,22 +81,6 @@ pub(super) fn detect_archive(path: &Path) -> ArchiveResult<()> {
             path.display()
         ))),
     }
-}
-
-pub(super) fn list_archive(path: &Path, args: ReadOptions, names_only: bool) -> ArchiveResult<()> {
-    let archive = x_archive::load_archive(path.to_owned(), &args.into_options()?)?;
-    if names_only {
-        for entry in &archive.entries {
-            out!("{}", entry.name);
-        }
-        return Ok(());
-    }
-    out!("TYPE\tSIZE\tPACKED\tMODIFIED (UTC)\tNAME");
-    for entry in &archive.entries {
-        print_entry(entry);
-    }
-    err!("{} entries", archive.entries.len());
-    Ok(())
 }
 
 pub(super) fn test_archive(path: &Path, args: ReadOptions) -> ArchiveResult<()> {

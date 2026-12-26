@@ -137,3 +137,72 @@ fn encrypted_volumes_round_trip_through_the_cli() {
     assert!(!root.join(".config").exists());
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn list_supports_tree_long_and_script_views() {
+    let root = test_dir();
+    fs::create_dir_all(root.join("docs/空文件夹")).unwrap();
+    fs::write(root.join("docs/note.txt"), b"sample").unwrap();
+    let pack = run(&root, &["pack", "docs"], b"");
+    assert!(pack.status.success(), "{pack:?}");
+    assert!(pack.stderr.is_empty());
+    for (flags, expected) in [
+        (&["list", "docs.zip"][..], "├── 空文件夹/"),
+        (&["ls", "-l", "docs.zip"][..], "MODIFIED (UTC)"),
+        (
+            &["list", "--tsv", "docs.zip"][..],
+            "TYPE\tSIZE\tPACKED\tMODIFIED (UTC)\tNAME",
+        ),
+    ] {
+        let result = run(&root, flags, b"");
+        assert!(result.status.success(), "{result:?}");
+        let text = String::from_utf8(result.stdout).unwrap();
+        assert!(text.contains(expected), "{text}");
+        assert!(text.contains("note.txt"));
+        assert!(!text.contains('\x1b'));
+    }
+    let bad = run(&root, &["list", "docs.zip", "-1", "-l"], b"");
+    assert_eq!(bad.status.code(), Some(2));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn progress_uses_stderr_and_waits_for_publication() {
+    let root = test_dir();
+    fs::write(root.join("first"), b"abc").unwrap();
+    fs::write(root.join("second"), b"defgh").unwrap();
+    let pack = [
+        "pack",
+        "first",
+        "second",
+        "-o",
+        "a.zip",
+        "-s",
+        "256",
+        "-t",
+        "--progress",
+        "always",
+    ];
+    let unpack = ["unpack", "a.zip.001", "-o", "out", "--progress", "always"];
+    for args in [&pack[..], &unpack[..]] {
+        let output = run(&root, args, b"");
+        assert!(output.status.success(), "{output:?}");
+        assert!(!output.stdout.contains(&b'%'));
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert!(!text.contains(['\r', '\x1b']));
+        assert!(text.contains("0%  0 B / 8 B"), "{text}");
+        assert_eq!(text.matches("100%").count(), 1);
+        assert!(text.contains("100%  8 B"), "{text}");
+    }
+    let conflict = run(&root, &pack, b"");
+    assert!(!conflict.status.success());
+    assert!(!String::from_utf8_lossy(&conflict.stderr).contains("100%"));
+    let silent = run(
+        &root,
+        &["a.zip.001", "--progress", "never", "-o", "silent"],
+        b"",
+    );
+    assert!(silent.status.success(), "{silent:?}");
+    assert!(silent.stderr.is_empty());
+    fs::remove_dir_all(root).unwrap();
+}

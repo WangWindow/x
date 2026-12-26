@@ -8,7 +8,7 @@ default-members = ["crates/x-app"]
 resolver = "3"
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
@@ -24,8 +24,8 @@ panic = "abort"    # Disables panic handlers for a smaller release binary.
 strip = true       # Removes debug symbols from release artifacts.
 
 [workspace.dependencies]
-format7z = { path = "crates/format7z", version = "0.2.0" }
-x-archive = { path = "crates/x-archive", version = "0.2.0" }
+format7z = { path = "crates/format7z", version = "0.2.1" }
+x-archive = { path = "crates/x-archive", version = "0.2.1" }
 
 cc = "1.4"
 clap = { version = "4.6", features = ["derive"] }

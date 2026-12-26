@@ -1,6 +1,6 @@
 //! Destination selection and conflict handling for both unpack syntaxes.
 
-use super::read::ReadOptions;
+use super::{progress::Progress, read::ReadOptions};
 use clap::{Args, ValueEnum};
 use std::path::{Path, PathBuf};
 use x_archive::{ArchiveResult, OverwritePolicy};
@@ -21,6 +21,8 @@ pub(super) struct UnpackOptions {
     pub(super) overwrite: OverwriteMode,
     #[command(flatten)]
     pub(super) read: ReadOptions,
+    #[command(flatten)]
+    progress: Progress,
 }
 
 /// How extraction handles an existing destination.
@@ -52,13 +54,16 @@ pub(super) fn unpack_archive(archive: &Path, args: UnpackOptions) -> ArchiveResu
     }
     .unwrap_or(Path::new("."));
     let options = args.read.into_options()?;
-    let root = x_archive::extract_with_options(
-        archive,
-        destination,
-        smart,
-        args.overwrite.into(),
-        &options,
-    )?;
+    let overwrite = args.overwrite.into();
+    let root = if args.progress.enabled() {
+        let loaded = x_archive::load_archive(archive.to_owned(), &options)?;
+        args.progress
+            .run("Unpacking", loaded.unpacked_size(), options, |options| {
+                loaded.extract_to(destination, smart, overwrite, options)
+            })?
+    } else {
+        x_archive::extract_with_options(archive, destination, smart, overwrite, &options)?
+    };
     out!("unpacked: {} -> {}", archive.display(), root.display());
     Ok(())
 }

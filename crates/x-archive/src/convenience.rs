@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use crate::{
     ArchiveEngine, ArchiveError, ArchiveFormatId, ArchiveOptions, ArchiveResult, CreateOptions,
-    FormatCapability, OperationReport, OverwritePolicy, create_new_archive, extract_archive_path,
-    load_archive, plan_extract_layout,
+    EntryKind, FormatCapability, LoadedArchive, OperationReport, OverwritePolicy,
+    create_new_archive, extract_archive_path, load_archive, plan_extract_layout,
 };
 
 /// Creates and verifies an archive, inferring the format from the output name.
@@ -71,22 +71,62 @@ pub fn extract_with_options(
 ) -> ArchiveResult<PathBuf> {
     let path = path.as_ref();
     let base = destination.as_ref();
-    let selected = BTreeSet::new();
-    let (destination, root) = if smart || overwrite == OverwritePolicy::Rename {
-        let archive = load_archive(path.to_owned(), options)?;
+    if smart || overwrite == OverwritePolicy::Rename {
+        return load_archive(path.to_owned(), options)?.extract_to(base, smart, overwrite, options);
+    }
+    extract_archive_path(
+        path,
+        base.to_owned(),
+        BTreeSet::new(),
+        overwrite,
+        false,
+        options,
+    )?;
+    Ok(base.to_owned())
+}
+
+impl LoadedArchive {
+    /// Total size of regular files, if known for every file and representable.
+    #[must_use]
+    pub fn unpacked_size(&self) -> Option<u64> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.kind == EntryKind::File)
+            .try_fold(0_u64, |sum, entry| sum.checked_add(entry.size?))
+    }
+
+    /// Extracts all entries using this listing for destination planning.
+    /// The caller can inspect the size first without listing the archive twice.
+    pub fn extract_to(
+        &self,
+        base: &Path,
+        smart: bool,
+        overwrite: OverwritePolicy,
+        options: &ArchiveOptions,
+    ) -> ArchiveResult<PathBuf> {
+        let selected = BTreeSet::new();
         let layout = plan_extract_layout(
-            &archive,
+            self,
             &selected,
             base,
             smart,
             overwrite == OverwritePolicy::Rename,
         )?;
-        (layout.destination, layout.root)
-    } else {
-        (base.to_owned(), base.to_owned())
-    };
-    extract_archive_path(path, destination, selected, overwrite, false, options)?;
-    Ok(root)
+        extract_archive_path(
+            &self.path,
+            layout.destination,
+            selected,
+            overwrite,
+            false,
+            options,
+        )?;
+        // Match the direct path used by extract_with_options without a listing.
+        if smart || overwrite == OverwritePolicy::Rename {
+            Ok(layout.root)
+        } else {
+            Ok(base.to_owned())
+        }
+    }
 }
 
 /// Resolves a writable handler, preferring primary filename extensions.

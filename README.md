@@ -10,7 +10,8 @@ x unpack C.zip -o D
 ```
 
 `x archive.zip` is shorthand for `x unpack archive.zip`. Incoming files get a
-new name on conflict. See `x pack -h` and `x unpack -h` for options.
+new name on conflict. Packing and unpacking show progress in the terminal.
+Use `x list` for a tree, `x ls -l` for details or `x ls -1` for paths only.
 
 ## Install
 

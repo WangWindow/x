@@ -41,15 +41,37 @@ a dash. Use `x unpack list` or `x -- list` for an archive named `list`.
 | `error` | Stop on a conflict |
 | `replace` | Replace existing files |
 
+## Progress
+
+`pack` and `unpack` show progress on a single terminal line. The percentage
+tracks source bytes read or file bytes written. If the total is unknown,
+x shows the processed size. Longer operations also show average speed when
+space permits. 100% means the output has been saved, including any requested
+verification and splitting.
+
+```bash
+x pack docs --progress never                # hide the progress line
+x unpack docs.zip --progress always         # also report when redirected
+```
+
+The default is `--progress auto`. Progress goes to standard error only when
+it is a terminal. With `always`, redirected updates use separate lines.
+
 ## Inspect and verify
 
 ```bash
-x list backup.zip          # names and metadata
-x ls -1 backup.zip         # names only, one per line
+x list backup.zip          # directory tree
+x ls -l backup.zip         # sizes, timestamps and full paths
+x ls -1 backup.zip         # paths only, one per line
+x list --tsv backup.zip    # original tab-separated table
 x test backup.zip          # verify file data
 x detect renamed.bin       # identify an archive
 x formats                  # supported formats and methods
 ```
+
+The tree groups folders first, including folders implied by file paths.
+Folders end in `/` and links end in `@`. The long view omits packed sizes
+and dates in narrow terminals. Set `NO_COLOR` to disable folder colors.
 
 Use `-f FORMAT` with `unpack`, `list` or `test` to override detection.
 

@@ -316,12 +316,7 @@ fn encode_archive(
     let engine = load_engine()?;
     let mut source = FileSystemSource::from_paths(sources)?;
     let mut archive = AtomicFile::create(&output)?;
-    let context = options.context(Arc::new(NoVolumeProvider));
-    let test_context = create.password.as_ref().map(|password| {
-        context
-            .without_progress()
-            .with_password_provider(Arc::new(StaticPassword(password.clone())))
-    });
+    let mut context = options.context(Arc::new(NoVolumeProvider));
     let mut report = engine.create(&format, &mut source, &mut archive, &create, &context)?;
     report.symlinks_skipped = source.symlinks_skipped();
     match report.symlinks_skipped {
@@ -334,11 +329,14 @@ fn encode_archive(
     // Seekable formats can write the same header twice. Count it only once.
     report.bytes_written = std::io::Seek::seek(&mut archive, std::io::SeekFrom::End(0))?;
     if test_after {
+        if let Some(password) = create.password {
+            context = context.with_password_provider(Arc::new(StaticPassword(password)));
+        }
         engine.test_format(
             &format,
             archive.verification_reader()?,
             &TestOptions::default(),
-            test_context.as_ref().unwrap_or(&context),
+            &context,
         )?;
     }
     context.check_cancelled()?;
