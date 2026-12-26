@@ -63,6 +63,20 @@ splits the completed stream, publishing `.001` last. Allow space on the output
 filesystem for the full temporary archive plus one part. The [reader](../crates/x-archive/src/volumes/reader.rs)
 seeks across sibling files without creating a joined copy.
 
+## Parallelism
+
+[`ThreadBudget`](../crates/format7z/src/parallelism.rs) uses the process CPU
+allowance and half of available memory, including cgroup v2 limits. It
+estimates 64 MiB per codec thread and 256 MiB per concurrent archive, with
+at least one worker. These estimates guide scheduling. Actual memory use
+depends on the codec and dictionary.
+
+Use `ArchiveOptions::for_budget(ThreadBudget::detect(NonZeroU32::new(4)))`
+to request up to four codec threads. The [batch runner](../crates/x-app/src/cli/batch.rs)
+splits one budget among workers. The [native bridge](../crates/format7z/native/bridge.cpp)
+passes `mt` and `memuse` to the 7z, ZIP, XZ and bzip2 handlers alongside
+compression options. Other handlers keep their defaults.
+
 ## Local verification
 
 ```bash

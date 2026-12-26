@@ -1,7 +1,7 @@
 //! Hierarchical and tabular views of an archive listing.
 
 use super::read::ReadOptions;
-use crate::display::{format_bytes, format_timestamp};
+use crate::display::{format_bytes, format_timestamp, safe_name};
 use crate::output;
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -24,7 +24,8 @@ pub(super) struct ListStyle {
 }
 
 pub(super) fn list_archive(path: &Path, args: ReadOptions, style: ListStyle) -> ArchiveResult<()> {
-    let archive = x_archive::load_archive(path.to_owned(), &args.into_options()?)?;
+    let settings = args.resolve(Default::default())?;
+    let archive = x_archive::load_archive(path.to_owned(), &settings.for_archive(path))?;
     let stdout = io::stdout();
     let color = stdout.is_terminal() && output::color_enabled();
     let width = output::width(&stdout);
@@ -195,17 +196,6 @@ fn label(name: &str, kind: EntryKind, color: bool) -> Cow<'_, str> {
         EntryKind::Directory => format!("{name}/").into(),
         EntryKind::Symlink | EntryKind::Hardlink => format!("{name}@").into(),
         _ => name,
-    }
-}
-
-fn safe_name(name: &str) -> Cow<'_, str> {
-    if name.contains(char::is_control) {
-        name.chars()
-            .map(|c| if c.is_control() { '�' } else { c })
-            .collect::<String>()
-            .into()
-    } else {
-        name.into()
     }
 }
 

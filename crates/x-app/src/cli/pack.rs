@@ -1,6 +1,6 @@
 //! Resolve creation options and publish the archive.
 
-use super::{password::PasswordArgs, progress::Progress, require_format};
+use super::{password::PasswordArgs, progress::Progress, require_format, threads::Threads};
 use crate::display::format_bytes;
 use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
@@ -44,6 +44,8 @@ pub(super) struct PackArgs {
     pub(super) password: PasswordArgs,
     #[command(flatten)]
     progress: Progress,
+    #[command(flatten)]
+    threads: Threads,
 }
 
 pub(super) fn parse_volume_size(value: &str) -> Result<u64, String> {
@@ -101,12 +103,11 @@ pub(super) fn pack_archive(engine: &ArchiveEngine, args: PackArgs) -> ArchiveRes
     } else {
         archive_path.clone()
     };
-    let report = args.progress.run(
-        "Packing",
-        None,
-        x_archive::ArchiveOptions::default(),
-        |options| create_file(sources, archive_path, format, create, args.test, options),
-    )?;
+    let report = args
+        .progress
+        .run("Packing", None, args.threads.into_options(), |options| {
+            create_file(sources, archive_path, format, create, args.test, options)
+        })?;
     for warning in &report.warnings {
         err!("warning: {warning}");
     }

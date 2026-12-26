@@ -230,6 +230,13 @@ pub struct Pulp7zSourceCallbacks {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Pulp7zThreads {
+    pub count: u32,
+    pub memory_bytes: u64,
+}
+
+#[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Pulp7zUpdateOptions {
     pub method: *const c_char,
@@ -309,6 +316,7 @@ unsafe extern "C" {
     pub fn pulp7z_bridge_copy_entry(
         bridge: *mut Pulp7zBridge,
         class_id: *const u8,
+        threads: Pulp7zThreads,
         input: *const Pulp7zInputCallbacks,
         open_callbacks: *const Pulp7zOpenCallbacks,
         index: u32,
@@ -319,6 +327,7 @@ unsafe extern "C" {
     pub fn pulp7z_bridge_extract(
         bridge: *mut Pulp7zBridge,
         class_id: *const u8,
+        threads: Pulp7zThreads,
         input: *const Pulp7zInputCallbacks,
         indices: *const u32,
         index_count: u32,
@@ -330,6 +339,7 @@ unsafe extern "C" {
     pub fn pulp7z_bridge_update(
         bridge: *mut Pulp7zBridge,
         class_id: *const u8,
+        threads: Pulp7zThreads,
         output: *const Pulp7zOutputCallbacks,
         source: *const Pulp7zSourceCallbacks,
         options: *const Pulp7zUpdateOptions,

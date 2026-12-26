@@ -12,6 +12,8 @@ x unpack C.zip -o D
 `x archive.zip` is shorthand for `x unpack archive.zip`. Incoming files get a
 new name on conflict. Packing and unpacking show progress in the terminal.
 Use `x list` for a tree, `x ls -l` for details or `x ls -1` for paths only.
+Thread selection is automatic. Use `x unpack a.zip b.7z -j 4` to share four
+codec threads across two archives, each in its own folder.
 
 ## Install
 

@@ -12,6 +12,7 @@ mod io;
 mod limits;
 mod native;
 mod operation;
+mod parallelism;
 mod password;
 mod progress;
 
@@ -37,6 +38,7 @@ pub use operation::{
     CancellationToken, CreateOptions, ExtractOptions, OperationContext, OperationKind,
     OperationReport, TestOptions, UpdateOptions,
 };
+pub use parallelism::ThreadBudget;
 pub use password::{
     NoPasswordProvider, Password, PasswordProvider, PasswordReason, PasswordRequest,
 };

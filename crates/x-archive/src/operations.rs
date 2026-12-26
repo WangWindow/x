@@ -10,6 +10,7 @@ use format7z::{
     CreateOptions, EntryKind, EntryOutcome, EntrySink, EntrySinkDecision, EntryVisitor,
     ExtractOptions, FormatCapability, NoVolumeProvider, OperationContext, OperationReport,
     Password, PasswordProvider, PasswordRequest, ProgressReporter, ResourceLimits, TestOptions,
+    ThreadBudget,
 };
 
 use crate::filesystem::{
@@ -36,12 +37,22 @@ pub struct ArchiveOptions {
     pub format: Option<ArchiveFormatId>,
     /// Decompression resource limits.
     pub limits: ResourceLimits,
+    /// CPU and memory hints for codecs.
+    pub thread_budget: ThreadBudget,
     /// Extraction safety policy.
     pub policy: ExtractionPolicy,
 }
 
 impl Default for ArchiveOptions {
     fn default() -> Self {
+        Self::for_budget(ThreadBudget::default())
+    }
+}
+
+impl ArchiveOptions {
+    /// Uses an existing thread budget without detecting available resources again.
+    #[must_use]
+    pub fn for_budget(thread_budget: ThreadBudget) -> Self {
         Self {
             progress: Arc::new(format7z::NoopProgressReporter),
             cancellation: CancellationToken::new(),
@@ -49,11 +60,10 @@ impl Default for ArchiveOptions {
             format: None,
             limits: ResourceLimits::default(),
             policy: ExtractionPolicy::default(),
+            thread_budget,
         }
     }
-}
 
-impl ArchiveOptions {
     /// Replaces the progress reporter.
     #[must_use]
     pub fn with_progress(mut self, progress: ProgressSink) -> Self {
@@ -88,6 +98,13 @@ impl ArchiveOptions {
         self
     }
 
+    /// Shares a thread budget with all phases, including verification.
+    #[must_use]
+    pub fn with_thread_budget(mut self, budget: ThreadBudget) -> Self {
+        self.thread_budget = budget;
+        self
+    }
+
     /// Replaces the resource limits.
     #[must_use]
     pub fn with_limits(mut self, limits: ResourceLimits) -> Self {
@@ -104,6 +121,7 @@ impl ArchiveOptions {
 
     fn context(&self, volumes: Arc<dyn format7z::VolumeProvider>) -> OperationContext {
         OperationContext::new()
+            .with_thread_budget(self.thread_budget)
             .with_cancellation(self.cancellation.clone())
             .with_password_provider(Arc::clone(&self.password))
             .with_volume_provider(volumes)
@@ -653,13 +671,15 @@ fn existing_names(path: &Path) -> ArchiveResult<HashSet<String>> {
     }
 }
 
-fn archive_stem(path: &Path) -> String {
+/// Archive name without the volume number and final extension, safe as one component.
+#[must_use]
+pub fn archive_stem(path: &Path) -> String {
     let base = volumes::base_path(path);
     base.as_deref()
         .unwrap_or(path)
         .file_stem()
         .and_then(|name| name.to_str())
-        .filter(|name| !name.is_empty())
+        .filter(|name| !matches!(*name, "" | "." | ".."))
         .unwrap_or("archive")
         .to_owned()
 }

@@ -43,6 +43,7 @@ fn unpack_requires_an_archive_even_when_only_options_are_present() {
         &["x", "--here"],
         &["x", "--overwrite", "skip"],
         &["x", "--smart"],
+        &["x", "--threads", "2"],
         &["x", "-f", "zip"],
         &["x", "--password-stdin"],
         &["x", "-p", "example"],
@@ -56,10 +57,10 @@ fn unpack_requires_an_archive_even_when_only_options_are_present() {
 fn unpack_accepts_read_options_and_rejects_conflicting_destinations() {
     for command in ["unpack", "extract"] {
         let cli = Cli::try_parse_from(["x", command, "notes.zip", "-f", "zip", "--here"]).unwrap();
-        let Some(Command::Unpack { archive, options }) = cli.command else {
+        let Some(Command::Unpack { archives, options }) = cli.command else {
             panic!("expected unpack");
         };
-        assert_eq!(archive, PathBuf::from("notes.zip"));
+        assert_eq!(archives, [PathBuf::from("notes.zip")]);
         assert_eq!(options.read.format.as_deref(), Some("zip"));
         assert!(options.here);
         assert_eq!(options.overwrite, OverwriteMode::Rename);
@@ -232,4 +233,20 @@ fn password_input_methods_are_exclusive() {
     ] {
         assert!(Cli::try_parse_from(args).is_err());
     }
+}
+
+#[test]
+fn thread_selection_is_scoped_to_codec_operations() {
+    for args in [
+        &["pack", "file", "--threads", "auto"][..],
+        &["test", "a.zip", "b.7z", "-j", "1"],
+        &["unpack", "-j4", "a.zip", "b.7z"],
+        &["a.zip", "--threads=256"],
+    ] {
+        assert!(Cli::try_parse_from(["x"].into_iter().chain(args.iter().copied())).is_ok());
+    }
+    for value in ["0", "-1", "257", "many"] {
+        assert!(Cli::try_parse_from(["x", "pack", "docs", "--threads", value]).is_err());
+    }
+    assert!(Cli::try_parse_from(["x", "list", "docs.zip", "-j", "2"]).is_err());
 }

@@ -203,6 +203,11 @@ typedef struct Pulp7zSourceCallbacks {
     Pulp7zPasswordCallback    password;
 } Pulp7zSourceCallbacks;
 
+typedef struct Pulp7zThreads {
+    uint32_t count;
+    uint64_t memory_bytes;
+} Pulp7zThreads;
+
 typedef struct Pulp7zUpdateOptions {
     const char* method;
     uint32_t    method_len;
@@ -248,6 +253,7 @@ int32_t pulp7z_bridge_probe(Pulp7zBridge*               bridge,
 
 int32_t pulp7z_bridge_copy_entry(Pulp7zBridge*                bridge,
                                  const uint8_t                class_id[16],
+                                 Pulp7zThreads                threads,
                                  const Pulp7zInputCallbacks*  input,
                                  const Pulp7zOpenCallbacks*   open_callbacks,
                                  uint32_t                     index,
@@ -256,6 +262,7 @@ int32_t pulp7z_bridge_copy_entry(Pulp7zBridge*                bridge,
 
 int32_t pulp7z_bridge_extract(Pulp7zBridge*                 bridge,
                               const uint8_t                 class_id[16],
+                              Pulp7zThreads                 threads,
                               const Pulp7zInputCallbacks*   input,
                               const uint32_t*               indices,
                               uint32_t                      index_count,
@@ -265,6 +272,7 @@ int32_t pulp7z_bridge_extract(Pulp7zBridge*                 bridge,
 
 int32_t pulp7z_bridge_update(Pulp7zBridge*                bridge,
                              const uint8_t                class_id[16],
+                             Pulp7zThreads                threads,
                              const Pulp7zOutputCallbacks* output,
                              const Pulp7zSourceCallbacks* source,
                              const Pulp7zUpdateOptions*   options,

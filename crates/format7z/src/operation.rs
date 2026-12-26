@@ -7,6 +7,7 @@ use crate::error::{ArchiveError, ArchiveResult};
 use crate::format::ArchiveFormatId;
 use crate::io::{NoVolumeProvider, ReadSeek, VolumeProvider};
 use crate::limits::ResourceLimits;
+use crate::parallelism::ThreadBudget;
 use crate::password::{NoPasswordProvider, Password, PasswordProvider};
 use crate::progress::{NoopProgressReporter, ProgressEvent, ProgressReporter};
 
@@ -70,6 +71,7 @@ pub struct OperationContext {
     password: Arc<dyn PasswordProvider>,
     volumes: Arc<dyn VolumeProvider>,
     limits: ResourceLimits,
+    budget: Option<ThreadBudget>,
 }
 
 impl Default for OperationContext {
@@ -80,6 +82,7 @@ impl Default for OperationContext {
             password: Arc::new(NoPasswordProvider),
             volumes: Arc::new(NoVolumeProvider),
             limits: ResourceLimits::default(),
+            budget: None,
         }
     }
 }
@@ -89,6 +92,17 @@ impl OperationContext {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Supplies a shared budget instead of detecting resources per operation.
+    #[must_use]
+    pub fn with_thread_budget(mut self, budget: ThreadBudget) -> Self {
+        self.budget = Some(budget);
+        self
+    }
+
+    pub(crate) fn thread_budget(&self) -> ThreadBudget {
+        self.budget.unwrap_or_default()
     }
 
     /// Replaces the cancellation token.
@@ -118,6 +132,7 @@ impl OperationContext {
             password: Arc::clone(&self.password),
             volumes: Arc::clone(&self.volumes),
             limits: self.limits.clone(),
+            budget: self.budget,
         }
     }
 

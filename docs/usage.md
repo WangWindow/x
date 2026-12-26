@@ -41,10 +41,38 @@ a dash. Use `x unpack list` or `x -- list` for an archive named `list`.
 | `error` | Stop on a conflict |
 | `replace` | Replace existing files |
 
+## Threads and multiple archives
+
+```bash
+x pack docs -o docs.7z -j 4 -t
+x unpack photos.zip docs.7z -o restored
+x test *.zip --threads 2
+x docs.7z --threads 1
+```
+
+`pack`, `unpack` and `test` use `--threads auto` by default. x checks the
+CPUs available to the process and available memory at startup. Use `-j N`
+or `--threads N` (1–256) to override the CPU count. The budget covers the
+whole command. Memory pressure and the codec can reduce parallelism.
+7-Zip can also start helper threads. A single ZIP with Deflate data
+typically decodes on one thread.
+
+With multiple archives, `unpack` creates a fresh folder per archive under
+the destination. The example above writes to `restored/photos` and
+`restored/docs`. Existing names get suffixes such as `docs_1`, even with
+`--overwrite replace`. The overwrite mode applies inside each folder.
+`--here` places each folder beside its archive. Batch extraction already
+groups top-level items, so `--smart` adds no extra folder.
+
+`unpack` and `test` process each split set once. They read a supplied
+password once for the batch and prompt separately for each archive if needed.
+If one archive fails, the others still run and the command exits with status 1.
+
 ## Progress
 
 `pack` and `unpack` show progress on a single terminal line. The percentage
-tracks source bytes read or file bytes written. If the total is unknown,
+tracks source bytes read or file bytes written. Batch extraction counts
+completed archives instead. If the total is unknown,
 x shows the processed size. Longer operations also show average speed when
 space permits. 100% means the output has been saved, including any requested
 verification and splitting.

@@ -21,3 +21,18 @@ pub struct ArchiveEngine {
     formats: Vec<FormatDescriptor>,
     methods: Vec<CompressionMethod>,
 }
+
+fn codec_threads(
+    descriptor: &FormatDescriptor,
+    context: &crate::OperationContext,
+) -> ffi::Pulp7zThreads {
+    // Only these embedded handlers implement both mt and memuse.
+    if !matches!(descriptor.id.as_str(), "7z" | "zip" | "xz" | "bzip2") {
+        return ffi::Pulp7zThreads::default();
+    }
+    let budget = context.thread_budget();
+    ffi::Pulp7zThreads {
+        count: budget.threads(),
+        memory_bytes: budget.memory_bytes().unwrap_or_default(),
+    }
+}

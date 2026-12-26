@@ -1,8 +1,20 @@
-//! Byte counts and UTC timestamps for the archive listing.
+//! Terminal-safe names, byte counts and UTC timestamps.
 
+use std::borrow::Cow;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+
+pub(crate) fn safe_name(name: &str) -> Cow<'_, str> {
+    if name.contains(char::is_control) {
+        name.chars()
+            .map(|c| if c.is_control() { '�' } else { c })
+            .collect::<String>()
+            .into()
+    } else {
+        name.into()
+    }
+}
 
 /// Formats a byte count with binary units.
 #[must_use]

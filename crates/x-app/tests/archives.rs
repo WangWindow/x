@@ -206,3 +206,123 @@ fn progress_uses_stderr_and_waits_for_publication() {
     assert!(silent.stderr.is_empty());
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn batch_unpacks_to_distinct_folders_and_shares_one_stdin_password() {
+    let root = test_dir();
+    fs::create_dir_all(root.join("out/docs")).unwrap();
+    fs::write(root.join("out/docs/file"), b"keep").unwrap();
+    for (name, contents) in [("docs.zip", "first"), ("docs.7z", "second")] {
+        fs::write(root.join("file"), contents).unwrap();
+        with_password(
+            &root,
+            &["pack", "file", "-o", name, "-j2", "-t", "--password-stdin"],
+        );
+    }
+    let verified = with_password(
+        &root,
+        &[
+            "test",
+            "docs.zip",
+            "docs.7z",
+            "--password-stdin",
+            "--threads",
+            "auto",
+        ],
+    );
+    assert_eq!(verified.lines().count(), 2);
+    let result = run(
+        &root,
+        &[
+            "unpack",
+            "docs.zip",
+            "docs.7z",
+            "-o",
+            "out",
+            "--password-stdin",
+            "-j",
+            "2",
+            "--progress",
+            "always",
+        ],
+        b"test-password\n",
+    );
+    assert!(result.status.success(), "{result:?}");
+    let stdout = String::from_utf8(result.stdout).unwrap();
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        [
+            "unpacked: docs.zip -> out/docs_1",
+            "unpacked: docs.7z -> out/docs_2"
+        ]
+    );
+    assert!(String::from_utf8_lossy(&result.stderr).contains("100%  2/2 archives"));
+    assert_eq!(fs::read(root.join("out/docs/file")).unwrap(), b"keep");
+    assert_eq!(fs::read(root.join("out/docs_1/file")).unwrap(), b"first");
+    assert_eq!(fs::read(root.join("out/docs_2/file")).unwrap(), b"second");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn batch_coalesces_volumes_and_finishes_valid_archives_after_a_failure() {
+    let root = test_dir();
+    let bytes: Vec<_> = (0..1024_u32).flat_map(u32::to_le_bytes).collect();
+    fs::write(root.join("file"), &bytes).unwrap();
+    let pack = run(
+        &root,
+        &["pack", "file", "-o", "data.zip", "-s", "256", "-j1"],
+        b"",
+    );
+    assert!(pack.status.success(), "{pack:?}");
+    let result = run(
+        &root,
+        &[
+            "unpack",
+            "missing.zip",
+            "data.zip.002",
+            "data.zip.001",
+            "-o",
+            "out",
+            "--progress",
+            "always",
+            "--threads",
+            "1",
+        ],
+        b"",
+    );
+    assert_eq!(result.status.code(), Some(1));
+    let stderr = String::from_utf8(result.stderr).unwrap();
+    assert!(
+        stderr.contains("missing.zip") && stderr.contains("1 of 2 archives failed"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("100%"));
+    assert_eq!(fs::read(root.join("out/data/file")).unwrap(), bytes);
+    assert_eq!(fs::read_dir(root.join("out")).unwrap().count(), 1);
+    let bare = run(&root, &["data.zip.002", "-j1", "-o", "bare"], b"");
+    assert!(bare.status.success(), "{bare:?}");
+    assert_eq!(fs::read(root.join("bare/file")).unwrap(), bytes);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn batch_smart_layout_groups_loose_files_once_and_avoids_dot_components() {
+    let root = test_dir();
+    fs::write(root.join("one"), b"1").unwrap();
+    fs::write(root.join("two"), b"2").unwrap();
+    let pack = run(&root, &["pack", "one", "two", "-o", "notes.zip"], b"");
+    assert!(pack.status.success(), "{pack:?}");
+    fs::copy(root.join("notes.zip"), root.join("...zip")).unwrap();
+    let result = run(
+        &root,
+        &["unpack", "notes.zip", "...zip", "-o", "out", "--smart"],
+        b"",
+    );
+    assert!(result.status.success(), "{result:?}");
+    for folder in ["notes", "archive"] {
+        let parent = root.join("out").join(folder);
+        assert_eq!(fs::read(parent.join("one")).unwrap(), b"1");
+        assert_eq!(fs::read(parent.join("two")).unwrap(), b"2");
+    }
+    fs::remove_dir_all(root).unwrap();
+}

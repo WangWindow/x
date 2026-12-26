@@ -162,6 +162,7 @@ fn run_update(
             ffi::pulp7z_bridge_update(
                 runtime.bridge(),
                 class_id.as_ptr(),
+                super::codec_threads(descriptor, context),
                 output_callbacks.raw(),
                 &source_callbacks,
                 &native_options,

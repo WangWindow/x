@@ -1454,18 +1454,14 @@ static bool class_id_from_bytes(const uint8_t bytes[16], GUID& result) {
     return true;
 }
 
-static HRESULT set_update_properties(IOutArchive* archive, const Pulp7zUpdateOptions* options) {
-    if (archive == nullptr || options == nullptr) {
-        return E_INVALIDARG;
-    }
-    const bool   has_method            = options->method != nullptr && options->method_len != 0;
-    const bool   has_level             = options->level >= 0;
-    const bool   has_solid             = options->solid >= 0;
-    const bool   has_header_encryption = options->header_encryption >= 0;
-    const UInt32 count = static_cast<UInt32>(has_method) + static_cast<UInt32>(has_level) +
-                         static_cast<UInt32>(has_solid) +
-                         static_cast<UInt32>(has_header_encryption);
-    if (count == 0) {
+static HRESULT set_properties(IUnknown*                  archive,
+                              Pulp7zThreads              threads,
+                              const Pulp7zUpdateOptions* options = nullptr) {
+    const bool has_method            = options && options->method && options->method_len != 0;
+    const bool has_level             = options && options->level >= 0;
+    const bool has_solid             = options && options->solid >= 0;
+    const bool has_header_encryption = options && options->header_encryption >= 0;
+    if (!threads.count && !has_method && !has_level && !has_solid && !has_header_encryption) {
         return S_OK;
     }
 
@@ -1477,9 +1473,22 @@ static HRESULT set_update_properties(IOutArchive* archive, const Pulp7zUpdateOpt
     }
 
     std::wstring   method;
-    const wchar_t* names[4]{};
-    PROPVARIANT    values[4]{};
+    std::wstring   mt;
+    const wchar_t* names[6]{};
+    PROPVARIANT    values[6]{};
     UInt32         index = 0;
+    // SetProperties resets the handler, so submit all settings together.
+    // The SDK's "d" suffix lets codecs lower the count to fit their dictionaries.
+    if (threads.count) {
+        mt             = L"mt" + std::to_wstring(threads.count) + L"d";
+        names[index++] = mt.c_str();
+        if (threads.memory_bytes) {
+            names[index]                 = L"memuse";
+            values[index].vt             = VT_UI8;
+            values[index].uhVal.QuadPart = threads.memory_bytes;
+            ++index;
+        }
+    }
     if (has_method) {
         method                = utf8_to_wide(options->method, options->method_len);
         names[index]          = L"m";
@@ -1512,8 +1521,8 @@ static HRESULT set_update_properties(IOutArchive* archive, const Pulp7zUpdateOpt
         ++index;
     }
 
-    result = properties->SetProperties(names, values, count);
-    for (UInt32 i = 0; i < count; ++i) {
+    result = properties->SetProperties(names, values, index);
+    for (UInt32 i = 0; i < index; ++i) {
         VariantClear(&values[i]);
     }
     return result;
@@ -1724,6 +1733,7 @@ extern "C" int32_t pulp7z_bridge_probe(Pulp7zBridge*               bridge,
 
 extern "C" int32_t pulp7z_bridge_copy_entry(Pulp7zBridge*                bridge,
                                              const uint8_t                class_id[16],
+                                             Pulp7zThreads                threads,
                                              const Pulp7zInputCallbacks*  input,
                                              const Pulp7zOpenCallbacks*   open_callbacks,
                                              uint32_t                     index,
@@ -1742,6 +1752,10 @@ extern "C" int32_t pulp7z_bridge_copy_entry(Pulp7zBridge*                bridge,
             bridge->create_object(&class_guid, &IID_IInArchive, reinterpret_cast<void**>(&archive));
         if (failed(result) || !archive) {
             return set_hresult_error(out_error, result, "cannot create input archive handler");
+        }
+        result = set_properties(archive, threads);
+        if (failed(result)) {
+            return set_hresult_error(out_error, result, "SetProperties failed");
         }
 
         int32_t              callback_status = PULP7Z_OK;
@@ -1862,6 +1876,7 @@ extern "C" int32_t pulp7z_bridge_copy_entry(Pulp7zBridge*                bridge,
 
 extern "C" int32_t pulp7z_bridge_extract(Pulp7zBridge*                 bridge,
                                          const uint8_t                 class_id[16],
+                                         Pulp7zThreads                 threads,
                                          const Pulp7zInputCallbacks*   input,
                                          const uint32_t*               indices,
                                          uint32_t                      index_count,
@@ -1882,6 +1897,10 @@ extern "C" int32_t pulp7z_bridge_extract(Pulp7zBridge*                 bridge,
             bridge->create_object(&class_guid, &IID_IInArchive, reinterpret_cast<void**>(&archive));
         if (failed(result) || !archive) {
             return set_hresult_error(out_error, result, "cannot create input archive handler");
+        }
+        result = set_properties(archive, threads);
+        if (failed(result)) {
+            return set_hresult_error(out_error, result, "SetProperties failed");
         }
         int32_t              callback_status = PULP7Z_OK;
         auto*                input_spec      = new PulpInStream(input, callback_status);
@@ -1931,6 +1950,7 @@ extern "C" int32_t pulp7z_bridge_extract(Pulp7zBridge*                 bridge,
 
 extern "C" int32_t pulp7z_bridge_update(Pulp7zBridge*                bridge,
                                         const uint8_t                class_id[16],
+                                        Pulp7zThreads                threads,
                                         const Pulp7zOutputCallbacks* output,
                                         const Pulp7zSourceCallbacks* source,
                                         const Pulp7zUpdateOptions*   options,
@@ -1951,7 +1971,7 @@ extern "C" int32_t pulp7z_bridge_update(Pulp7zBridge*                bridge,
             return set_hresult_error(out_error, result, "cannot create output archive handler");
         }
 
-        result = set_update_properties(archive, options);
+        result = set_properties(archive, threads, options);
         if (failed(result)) {
             return set_hresult_error(out_error, result, "SetProperties failed");
         }

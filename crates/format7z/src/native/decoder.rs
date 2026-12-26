@@ -478,6 +478,7 @@ impl ArchiveEngine {
                 ffi::pulp7z_bridge_copy_entry(
                     runtime.bridge(),
                     class_id.as_ptr(),
+                    super::codec_threads(descriptor, context),
                     input_callbacks.raw(),
                     &open_callbacks,
                     index,
@@ -753,6 +754,7 @@ impl ArchiveEngine {
                 ffi::pulp7z_bridge_extract(
                     runtime.bridge(),
                     class_id.as_ptr(),
+                    super::codec_threads(descriptor, context),
                     input_callbacks.raw(),
                     if indices.is_empty() {
                         std::ptr::null()

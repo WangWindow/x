@@ -12,6 +12,7 @@ macro_rules! err {
     };
 }
 
+mod batch;
 mod list;
 mod pack;
 mod password;
@@ -19,6 +20,7 @@ mod progress;
 mod read;
 #[cfg(test)]
 mod tests;
+mod threads;
 mod unpack;
 
 use clap::{ArgGroup, CommandFactory, Parser, Subcommand};
@@ -56,7 +58,7 @@ Run x <COMMAND> --help for options, or x --version for the version.";
     override_usage = "x <COMMAND> [OPTIONS]\n       x <ARCHIVE> [OPTIONS]",
     args_conflicts_with_subcommands = true,
     group(ArgGroup::new("unpack-options")
-        .args(["output", "here", "smart", "overwrite", "format", "password", "password_stdin", "progress"])
+        .args(["output", "here", "smart", "overwrite", "format", "password", "password_stdin", "progress", "threads"])
         .multiple(true)
         .requires("archive"))
 )]
@@ -78,14 +80,15 @@ enum Command {
         after_help = "Examples:\n  x pack notes\n  x pack notes photos -o backup.7z -s 100M --test"
     )]
     Pack(PackArgs),
-    /// Extract an archive.
+    /// Extract one or more archives. Multiple archives get separate folders.
     #[command(
         alias = "extract",
-        after_help = "Examples:\n  x unpack backup.zip\n  x unpack backup.zip -o restored"
+        after_help = "Examples:\n  x unpack backup.zip\n  x unpack backup.zip -o restored\n  x unpack photos.zip docs.7z -o out -j 4"
     )]
     Unpack {
-        /// Archive or numbered volume to extract.
-        archive: PathBuf,
+        /// Archives or numbered volumes to extract.
+        #[arg(required = true, value_name = "ARCHIVE")]
+        archives: Vec<PathBuf>,
         #[command(flatten)]
         options: UnpackOptions,
     },
@@ -101,8 +104,11 @@ enum Command {
     },
     /// Verify archive integrity.
     Test {
-        /// Archive to verify.
-        archive: PathBuf,
+        #[command(flatten)]
+        threads: threads::Threads,
+        /// Archives to verify.
+        #[arg(required = true, value_name = "ARCHIVE")]
+        archives: Vec<PathBuf>,
         #[command(flatten)]
         options: ReadOptions,
     },
@@ -120,7 +126,7 @@ pub fn run(cli: Cli) -> ArchiveResult<()> {
     let command = match (cli.command, cli.archive) {
         (Some(command), _) => command,
         (None, Some(archive)) => Command::Unpack {
-            archive,
+            archives: vec![archive],
             options: cli.unpack,
         },
         (None, None) => {
@@ -131,13 +137,17 @@ pub fn run(cli: Cli) -> ArchiveResult<()> {
 
     match command {
         Command::Pack(args) => pack::pack_archive(&engine()?, args),
-        Command::Unpack { archive, options } => unpack::unpack_archive(&archive, options),
+        Command::Unpack { archives, options } => unpack::unpack_archives(archives, options),
         Command::List {
             archive,
             options,
             style,
         } => list::list_archive(&archive, options, style),
-        Command::Test { archive, options } => read::test_archive(&archive, options),
+        Command::Test {
+            archives,
+            options,
+            threads,
+        } => read::test_archives(archives, options, threads),
         Command::Detect { archive } => read::detect_archive(&archive),
         Command::Formats => read::print_formats(&engine()?),
     }

@@ -1,6 +1,7 @@
 //! Password handling for interactive terminals and scripts.
 
 use std::io::IsTerminal;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use x_archive::{
     ArchiveError, ArchiveResult, Password, PasswordProvider, PasswordReason, PasswordRequest,
@@ -23,7 +24,7 @@ pub(super) struct PasswordArgs {
 }
 
 impl PasswordArgs {
-    fn supplied(self) -> ArchiveResult<Option<Password>> {
+    pub(super) fn supplied(self) -> ArchiveResult<Option<Password>> {
         if !self.password_stdin {
             return Ok(self.password);
         }
@@ -39,15 +40,6 @@ impl PasswordArgs {
             }
         }
         nonempty(line).map(Some)
-    }
-
-    pub(super) fn for_reading(self) -> ArchiveResult<PasswordSource> {
-        let password = self.supplied()?;
-        Ok(PasswordSource {
-            prompt: password.is_none() && std::io::stdin().is_terminal(),
-            password,
-            cached: Mutex::new(None),
-        })
     }
 
     pub(super) fn for_creation(self, prompt: bool) -> ArchiveResult<Option<Password>> {
@@ -76,22 +68,24 @@ fn nonempty(value: String) -> ArchiveResult<Password> {
     Ok(Password::new(value))
 }
 
-/// A password supplied on the command line, or a terminal prompt when allowed.
-#[derive(Debug, Default)]
+/// Cache only passwords entered for this particular archive.
+#[derive(Debug)]
 pub(super) struct PasswordSource {
-    password: Option<Password>,
-    prompt: bool,
+    path: PathBuf,
     cached: Mutex<Option<Password>>,
+}
+
+impl PasswordSource {
+    pub(super) fn new(path: &Path) -> Self {
+        Self {
+            path: path.to_owned(),
+            cached: Mutex::new(None),
+        }
+    }
 }
 
 impl PasswordProvider for PasswordSource {
     fn request(&self, request: PasswordRequest) -> ArchiveResult<Option<Password>> {
-        if let Some(password) = &self.password {
-            return Ok(Some(password.clone()));
-        }
-        if !self.prompt {
-            return Ok(None);
-        }
         let mut cached = self
             .cached
             .lock()
@@ -101,21 +95,17 @@ impl PasswordProvider for PasswordSource {
         } else if let Some(password) = cached.as_ref() {
             return Ok(Some(password.clone()));
         }
-        drop(cached);
-
+        // Serialize terminal prompts and batch progress across workers.
+        let _terminal = std::io::stderr().lock();
         let prompt = format!(
-            "password ({:?}, attempt {}): ",
-            request.reason, request.attempt
+            "password for {} ({:?}, attempt {}): ",
+            crate::display::safe_name(&self.path.to_string_lossy()),
+            request.reason,
+            request.attempt
         );
         let password = rpassword::prompt_password(prompt)?;
         let password = (!password.is_empty()).then(|| Password::new(password));
-        if let Some(password) = password.as_ref() {
-            let mut cached = self
-                .cached
-                .lock()
-                .map_err(|_| ArchiveError::Internal("password cache is poisoned".to_owned()))?;
-            *cached = Some(password.clone());
-        }
+        *cached = password.clone();
         Ok(password)
     }
 }

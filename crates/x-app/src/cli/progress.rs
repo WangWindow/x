@@ -54,6 +54,36 @@ impl Progress {
     }
 }
 
+/// The same terminal line as a single operation, counting completed archives.
+pub(super) struct BatchProgress(Mutex<Display>);
+
+impl BatchProgress {
+    pub(super) fn new(total: usize) -> Self {
+        let mut display = Display::new("Unpacking", Some(total as u64));
+        display.archives = true;
+        Self(Mutex::new(display))
+    }
+
+    pub(super) fn advance(&self) {
+        if let Ok(mut display) = self.0.lock() {
+            display.processed += 1;
+            if Some(display.processed) != display.total
+                && display
+                    .last_draw
+                    .is_none_or(|last| last.elapsed() >= Duration::from_millis(80))
+            {
+                display.draw(false);
+            }
+        }
+    }
+
+    pub(super) fn finish(self, success: bool) {
+        if let Ok(mut display) = self.0.into_inner() {
+            display.finish(success);
+        }
+    }
+}
+
 struct Display {
     label: &'static str,
     total: Option<u64>,
@@ -61,6 +91,7 @@ struct Display {
     started: Instant,
     last_draw: Option<Instant>,
     verifying: bool,
+    archives: bool,
     terminal: bool,
     previous_width: usize,
 }
@@ -74,6 +105,7 @@ impl Display {
             started: Instant::now(),
             last_draw: None,
             verifying: false,
+            archives: false,
             terminal: io::stderr().is_terminal(),
             previous_width: 0,
         }
@@ -182,6 +214,14 @@ impl Display {
         }
         if self.verifying {
             line.push_str("  Verifying");
+            return line;
+        }
+        if self.archives {
+            line.push_str(&format!(
+                "  {}/{} archives",
+                self.processed,
+                self.total.unwrap_or_default()
+            ));
             return line;
         }
         let mut size = format_bytes(self.processed);
