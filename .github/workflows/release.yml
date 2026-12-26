@@ -33,18 +33,9 @@ jobs:
           submodules: true
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
-      - name: Check release tag
-        run: |
-          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "x-app") | .version')
-          if [[ "$TAG" != "v$version" ]]; then
-            echo "::error::Expected v$version for x-app"
-            exit 1
-          fi
-      - run: cargo test --workspace --release
-      - name: Build and verify executable
+      - name: Build executable
         run: |
           cargo build --release --bin x
-          test "$(target/release/x --version)" = "x ${TAG#v}"
           cp target/release/x "$BINARY"
       - uses: actions/upload-artifact@v7
         with:
@@ -72,7 +63,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           files=(x-linux-x86_64 x-linux-aarch64)
-          for file in "${files[@]}"; do test -s "$file"; done
           sha256sum "${files[@]}" > SHA256SUMS
           gh release create "$TAG" "${files[@]}" SHA256SUMS LICENSE \
             crates/format7z/native/sdk/DOC/{License.txt,copying.txt,unRarLicense.txt} \

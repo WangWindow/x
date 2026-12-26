@@ -56,7 +56,7 @@ splits the completed stream, publishing `.001` last. Allow space on the output
 filesystem for the full temporary archive plus one part. The [reader](../crates/x-archive/src/volumes/reader.rs)
 seeks across sibling files without creating a joined copy.
 
-## Verification
+## Local verification
 
 ```bash
 cargo fmt --all --check
@@ -71,12 +71,12 @@ For interoperability checks, create a numbered ZIP and a numbered 7z with
 compression. Extract each set with 7-Zip, then reverse the tools and compare
 the extracted bytes with the originals. Test a missing part separately.
 
-[CI](../.github/workflows/ci.yml) runs rustfmt, Clippy and workspace tests on
-pull requests and pushes to `main`. The [release workflow](../.github/workflows/release.yml)
-runs on version tags and manual dispatch. It checks the tag against the
-workspace version before running release tests on Linux x64 and arm64.
-The [CLI tests](../crates/x-app/tests/archives.rs) exercise real binaries.
-Both jobs must pass before publishing binaries, checksums and licenses.
+## CI and releases
+
+[CI](../.github/workflows/ci.yml) runs `cargo build --bin x` on pull requests
+and pushes to `main`. Version tags and manual dispatch trigger the
+[release workflow](../.github/workflows/release.yml), which builds Linux x64
+and arm64 binaries and publishes them with checksums and licenses.
 
 ## Archive engine
 
