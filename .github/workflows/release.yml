@@ -2,245 +2,78 @@ name: Release
 
 on:
   push:
-    tags:
-      - "v*"
+    tags: ['v*']
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag, for example v0.1.0"
+        description: Release tag (e.g. v0.x.y)
         required: true
         type: string
 
-run-name: Release ${{ inputs.tag || github.ref_name }}
-
-concurrency:
-  group: release-${{ inputs.tag || github.ref_name }}
-  cancel-in-progress: false
-
+concurrency: release-${{ inputs.tag || github.ref_name }}
 permissions:
   contents: read
 
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
 jobs:
   build:
-    name: Build ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
     strategy:
-      fail-fast: false
-      # Add one entry per future platform/target. Each entry produces a ZIP,
-      # a Debian package, and an Arch Linux package for the same executable.
       matrix:
         include:
-          - name: linux-x86_64
-            os: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-            deb_arch: amd64
-            pacman_arch: x86_64
-          - name: linux-aarch64
-            os: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
-            deb_arch: arm64
-            pacman_arch: aarch64
-
+          - { os: ubuntu-24.04, arch: x86_64 }
+          - { os: ubuntu-24.04-arm, arch: aarch64 }
+    runs-on: ${{ matrix.os }}
+    env:
+      BINARY: x-linux-${{ matrix.arch }}
     steps:
-      - name: Check out source and 7-Zip SDK
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
-          submodules: recursive
-
-      - name: Install Linux build dependencies
+          submodules: true
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check release tag
         run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y \
-            build-essential \
-            desktop-file-utils \
-            dpkg-dev \
-            jq \
-            libarchive-tools \
-            libfontconfig1-dev \
-            libfreetype6-dev \
-            libwayland-dev \
-            libx11-dev \
-            libx11-xcb-dev \
-            libxcb-render0-dev \
-            libxcb-shape0-dev \
-            libxcb-xfixes0-dev \
-            libxcb-xkb-dev \
-            libxcb1-dev \
-            libxkbcommon-dev \
-            libxkbcommon-x11-dev \
-            pkg-config \
-            zip \
-            zstd
-
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-
-      - name: Cache Cargo dependencies and build output
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-cargo-${{ hashFiles('Cargo.toml', 'crates/format7z/Cargo.toml', 'crates/x-archive/Cargo.toml', 'crates/x-app/Cargo.toml') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-cargo-
-
-      - name: Build x
-        run: cargo build --release --target "${{ matrix.target }}" -p x-app
-
-      - name: Build Linux packages
-        env:
-          TARGET: ${{ matrix.target }}
-          DEB_ARCH: ${{ matrix.deb_arch }}
-          PACMAN_ARCH: ${{ matrix.pacman_arch }}
-        run: |
-          set -euo pipefail
-
-          version=$(cargo metadata --no-deps --format-version 1 \
-            | jq -r '.packages[] | select(.name == "x-app") | .version')
-          if [[ -z "${version}" || "${version}" == "null" ]]; then
-            echo "Could not read the x-app version" >&2
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "x-app") | .version')
+          if [[ "$TAG" != "v$version" ]]; then
+            echo "::error::Expected v$version for x-app"
             exit 1
           fi
-
-          package_dir="x-${TARGET}"
-          mkdir -p "dist/${package_dir}"
-          cp "target/${TARGET}/release/x" "dist/${package_dir}/"
-          cp LICENSE "dist/${package_dir}/"
-          cp THIRD_PARTY_NOTICES.md "dist/${package_dir}/"
-          mkdir -p "dist/${package_dir}/licenses/7zip"
-          cp crates/format7z/native/sdk/DOC/License.txt "dist/${package_dir}/licenses/7zip/"
-          cp crates/format7z/native/sdk/DOC/copying.txt "dist/${package_dir}/licenses/7zip/"
-          cp crates/format7z/native/sdk/DOC/unRarLicense.txt "dist/${package_dir}/licenses/7zip/"
-          (
-            cd dist
-            zip -9 -r "x-${TARGET}.zip" "${package_dir}"
-          )
-
-          packaging/linux/build-deb.sh \
-            "target/${TARGET}/release/x" "${version}" "${DEB_ARCH}" dist
-          packaging/linux/build-pacman.sh \
-            "target/${TARGET}/release/x" "${version}" "${PACMAN_ARCH}" dist
-
-      - name: Verify Linux packages
-        env:
-          DEB_ARCH: ${{ matrix.deb_arch }}
-          PACMAN_ARCH: ${{ matrix.pacman_arch }}
-          TARGET: ${{ matrix.target }}
+      - run: cargo test --workspace --release
+      - name: Build and verify executable
         run: |
-          set -euo pipefail
-          shopt -s nullglob
-
-          deb=(dist/*.deb)
-          pacman=(dist/*.pkg.tar.zst)
-          zip=(dist/*.zip)
-          if (( ${#deb[@]} != 1 || ${#pacman[@]} != 1 || ${#zip[@]} != 1 )); then
-            echo "Expected exactly one ZIP, one DEB, and one pacman package" >&2
-            ls -l dist >&2
-            exit 1
-          fi
-
-          dpkg-deb --info "${deb[0]}"
-          dpkg-deb --contents "${deb[0]}" >/dev/null
-          bsdtar -tf "${pacman[0]}" | grep -Fx 'usr/bin/x'
-          bsdtar -xOf "${pacman[0]}" .PKGINFO | grep -Fx "arch = ${PACMAN_ARCH}"
-
-          tmp=$(mktemp -d)
-          trap 'rm -rf ${tmp}' EXIT
-          mkdir -p "${tmp}/deb" "${tmp}/pacman"
-          dpkg-deb -x "${deb[0]}" "${tmp}/deb"
-          bsdtar -xf "${pacman[0]}" -C "${tmp}/pacman"
-          desktop-file-validate "${tmp}/deb/usr/share/applications/x.desktop"
-          "${tmp}/deb/usr/bin/x" --version
-          "${tmp}/pacman/usr/bin/x" --version
-
-      - name: Upload platform packages
-        uses: actions/upload-artifact@v4
+          cargo build --release --bin x
+          test "$(target/release/x --version)" = "x ${TAG#v}"
+          cp target/release/x "$BINARY"
+      - uses: actions/upload-artifact@v7
         with:
-          name: x-${{ matrix.name }}
-          path: dist/*
+          path: ${{ env.BINARY }}
+          archive: false
           if-no-files-found: error
-          retention-days: 7
 
   publish:
-    name: Publish GitHub Release
     needs: build
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-
     steps:
-      - name: Check out source for version validation
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
-
-      - name: Download platform packages
-        uses: actions/download-artifact@v4
+          submodules: true
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
         with:
-          pattern: x-*
-          path: dist
+          pattern: x-linux-*
           merge-multiple: true
-
-      - name: Resolve and validate the release tag
-        id: release
-        env:
-          DISPATCH_TAG: ${{ inputs.tag }}
-        run: |
-          set -euo pipefail
-
-          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
-            tag="${DISPATCH_TAG}"
-          else
-            tag="${GITHUB_REF_NAME}"
-          fi
-
-          if [[ ! "${tag}" =~ ^v[0-9] ]]; then
-            echo "Release tag must start with v followed by a version number: ${tag}" >&2
-            exit 1
-          fi
-
-          version=$(cargo metadata --no-deps --format-version 1 \
-            | jq -r '.packages[] | select(.name == "x-app") | .version')
-          if [[ "${tag}" != "v${version}" ]]; then
-            echo "Release tag ${tag} does not match x-app version ${version}" >&2
-            exit 1
-          fi
-
-          echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
-
-      - name: Verify release packages
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          files=(dist/*.zip dist/*.deb dist/*.pkg.tar.zst)
-
-          if (( ${#files[@]} < 6 )); then
-            echo "Expected ZIP, DEB, and pacman packages for both architectures" >&2
-            ls -l dist >&2
-            exit 1
-          fi
-
-          printf 'Release package: %s\n' "${files[@]}"
-          (
-            cd dist
-            sha256sum *.zip *.deb *.pkg.tar.zst > SHA256SUMS
-          )
-
-      - name: Create GitHub Release
+          skip-decompress: true
+      - name: Publish binaries and checksums
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.release.outputs.tag }}
         run: |
-          set -euo pipefail
-          shopt -s nullglob
-          files=(dist/*.zip dist/*.deb dist/*.pkg.tar.zst dist/SHA256SUMS)
-          gh release create "${TAG}" "${files[@]}" \
-            --repo "${GITHUB_REPOSITORY}" \
-            --target "${GITHUB_SHA}" \
-            --title "x ${TAG}" \
-            --generate-notes
+          files=(x-linux-x86_64 x-linux-aarch64)
+          for file in "${files[@]}"; do test -s "$file"; done
+          sha256sum "${files[@]}" > SHA256SUMS
+          gh release create "$TAG" "${files[@]}" SHA256SUMS LICENSE \
+            crates/format7z/native/sdk/DOC/{License.txt,copying.txt,unRarLicense.txt} \
+            --target "$GITHUB_SHA" --title "x $TAG" --generate-notes

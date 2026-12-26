@@ -8,31 +8,29 @@ default-members = ["crates/x-app"]
 resolver = "3"
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
-rust-version = "1.98"
+rust-version = "1.100"
 license = "MIT"
 
 [profile.dev]
 incremental = true # Compile binaries in smaller steps.
 
 [profile.release]
-codegen-units = 1 # Allows LLVM to perform better optimization.
+codegen-units = 1  # Allows LLVM to perform better optimization.
 lto = "fat"        # Enables link-time optimization.
-opt-level = "z"   # Prioritizes small binary size; use 3 for maximum speed.
-panic = "abort"   # Disables panic handlers for a smaller release binary.
-strip = true      # Removes debug symbols from release artifacts.
+opt-level = "z"    # Prioritizes small binary size; use 3 for maximum speed.
+panic = "abort"    # Disables panic handlers for a smaller release binary.
+strip = true       # Removes debug symbols from release artifacts.
 
 [workspace.dependencies]
-format7z = { path = "crates/format7z", version = "0.1.0" }
-x-archive = { path = "crates/x-archive", version = "0.1.0" }
+format7z = { path = "crates/format7z", version = "0.2.0" }
+x-archive = { path = "crates/x-archive", version = "0.2.0" }
 
 cc = "1.4"
 clap = { version = "4.6", features = ["derive"] }
-cpui = { version = "0.2", features = ["i18n"] }
 rpassword = "7.3"
-serde = { version = "1.0", features = ["derive"] }
-toml = "1"
+rustix = { version = "1", features = ["fs"] }
 thiserror = "2.0"
 
 [workspace.lints.rust]

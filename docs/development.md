@@ -1,58 +1,90 @@
 # Development
 
-x is a Rust workspace with three crates:
+The workspace separates the command-line interface from the archive engine.
 
-- `crates/format7z`: safe low-level wrapper around the embedded 7-Zip
-  `Format7zF` SDK and its C ABI bridge.
-- `crates/x-archive`: application archive layer with filesystem adapters,
-  overwrite and extraction policies, smart extraction, selected extraction,
-  atomic output, and the high-level operation API.
-- `crates/x-app`: the single `x` executable containing the CLI and the CPUI
-  desktop interface.
+- [x-app](../crates/x-app/src/cli.rs) parses arguments and runs the `x`
+  executable. [Packing](../crates/x-app/src/cli/pack.rs),
+  [unpacking](../crates/x-app/src/cli/unpack.rs), [inspection](../crates/x-app/src/cli/read.rs)
+  and [password handling](../crates/x-app/src/cli/password.rs) are separate modules.
+- [x-archive](../crates/x-archive/src/lib.rs) provides path-based operations,
+  extraction policies, numbered volumes and atomic output.
+- [format7z](../crates/format7z/src/lib.rs) wraps the embedded 7-Zip SDK
+  behind a C ABI bridge.
 
 ## Build
 
-The 7-Zip SDK is a Git submodule. Initialize it before building:
+On Linux, install Rust (see the minimum version in [Cargo.toml](../Cargo.toml)),
+a C/C++ compiler and Make. Initialize the SDK submodule and build the binary.
 
 ```bash
 git submodule update --init --recursive
 cargo build --release -p x-app
+target/release/x --help
 ```
 
-The executable is `target/release/x`. For development:
+The executable links the archive provider statically. It runs without a
+system installation of 7-Zip.
+
+## Rust API
+
+Use [`x-archive`](../crates/x-archive/src/lib.rs) for local files. The
+[path helpers](../crates/x-archive/src/convenience.rs) infer the output format,
+verify a new archive before publishing it and plan smart extraction.
+
+```rust
+fn main() -> x_archive::ArchiveResult<()> {
+    x_archive::pack(["notes", "photos"], "backup.zip")?;
+    let folder = x_archive::extract("backup.zip", "restored")?;
+    println!("{}", folder.display());
+    Ok(())
+}
+```
+
+`pack` rejects an existing output and directly selected symbolic links.
+The [filesystem source](../crates/x-archive/src/filesystem.rs) skips symbolic
+links during recursion. Check `report.symlinks_skipped` for the count and
+`report.warnings` for the summary. `extract` renames conflicts and returns the
+resolved folder. Use `ArchiveOptions::with_password` with `extract_with_options`
+or `test_archive_path` for a known password. Use `create_new_archive` for custom
+compression settings with atomic protection against an existing output,
+or `create_archive` for deliberate replacement. Build the API reference with
+`cargo doc -p x-archive --no-deps`.
+
+Set `CreateOptions::volume_size` in bytes and pass a base name ending in
+`.zip` or `.7z` to either path-based creation function. The [writer](../crates/x-archive/src/volumes/writer.rs)
+splits the completed stream, publishing `.001` last. Allow space on the output
+filesystem for the full temporary archive plus one part. The [reader](../crates/x-archive/src/volumes/reader.rs)
+seeks across sibling files without creating a joined copy.
+
+## Verification
 
 ```bash
-cargo run -p x-app -- --help
-cargo run -p x-app
+cargo fmt --all --check
+cargo test --workspace
+cargo check --workspace --all-targets
+cargo clippy --workspace --all-targets -- -D warnings
+cargo doc --workspace --no-deps
 ```
 
-The native build currently targets Linux. The released binary statically links
-the 7-Zip `Format7zF` provider; it does not load a system `7z` or `7z.so` at
-runtime.
+For interoperability checks, create a numbered ZIP and a numbered 7z with
+`x pack sample.bin -o sample.7z -s 64K --test`. Use a file larger than one part after
+compression. Extract each set with 7-Zip, then reverse the tools and compare
+the extracted bytes with the originals. Test a missing part separately.
 
-## Packages
-
-The release workflow builds Debian, pacman, and portable packages for x64 and
-arm64, then verifies each by extracting it and running `x --version`. See
-[Install](../README.md#install) for package names and requirements.
-
-To build packages locally from an existing release binary:
-
-```bash
-packaging/linux/build-deb.sh target/release/x 0.1.0 amd64 dist
-packaging/linux/build-pacman.sh target/release/x 0.1.0 x86_64 dist
-```
-
-Debian packages are built on Ubuntu 24.04 and require glibc 2.39 or newer.
+[CI](../.github/workflows/ci.yml) runs rustfmt, Clippy and workspace tests on
+pull requests and pushes to `main`. The [release workflow](../.github/workflows/release.yml)
+runs on version tags and manual dispatch. It checks the tag against the
+workspace version before running release tests on Linux x64 and arm64.
+The [CLI tests](../crates/x-app/tests/archives.rs) exercise real binaries.
+Both jobs must pass before publishing binaries, checksums and licenses.
 
 ## Archive engine
 
 x embeds the official [7-Zip SDK](https://github.com/ip7z/7zip), specifically
 its [`Format7zF` bundle](https://github.com/ip7z/7zip/tree/main/CPP/7zip/Bundles/Format7zF).
 `Format7zF` provides the archive handlers and codecs, including LZMA/LZMA2 where
-applicable; x does not implement a separate compression algorithm.
+applicable. x does not implement a separate compression algorithm.
 
 The provider handles detection, listing, testing, extraction, and creation,
-including split-volume and password-protected archives. See
-[`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) and the upstream notices
+including split-volume and password-protected archives. See the upstream notices
 under `crates/format7z/native/sdk/DOC/` before redistributing binaries.

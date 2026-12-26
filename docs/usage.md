@@ -1,153 +1,94 @@
 # Using x
 
-`x` without arguments prints command help. Use `--gui` to open the archive
-browser. Giving x an archive extracts that archive in the terminal:
+Run `x` for a command overview or `x <command> -h` for options.
+
+## Pack
 
 ```bash
-x                         # print command help
-x --gui                   # open the archive browser
-x backup.7z               # extract with smart layout
-x backup.7z -o out        # extract into out
-x --gui backup.7z         # open the archive in the browser
-x -- -backup.7z           # extract a path that starts with a dash
+x pack Documents                       # create Documents.zip beside the folder
+x pack .                               # archive this folder in its parent
+x pack notes photos -o backup.7z -t    # verify before saving
+x pack Documents -o backup.zip -l 9    # maximum compression
 ```
 
-The desktop interface includes a folder tree, a sortable multi-select entry
-table, extraction and compression dialogs, cancellable progress, password
-prompts, recent archives, and English or Simplified Chinese text.
+Choose an output outside the source folder. The output extension selects
+the format. Use `-f` or `--format` to override it. Automatic names avoid
+collisions. An explicit single-file output can replace an existing archive.
 
-## Drag and drop
+x skips symbolic links inside folders and reports their count. Selecting
+a symbolic link directly as a source is an error.
 
-Drop an archive onto the window to open it. Drop files or folders to start a new
-archive, or drop them into the compress dialog to add them to the source list.
-Dropping several archives opens the first one; archives are opened one at a
-time.
-
-File drops require an X11 window. The window library used by the desktop
-interface does not receive dropped files on native Wayland, so start x through
-XWayland when the compositor bridges drag and drop between Wayland and X11
-applications:
+## Unpack
 
 ```bash
-WINIT_UNIX_BACKEND=x11 x
+x unpack backup.zip                   # smart layout in the current folder
+x backup.zip                          # same command, shorter
+x unpack backup.zip -o out            # extract directly into out
+x unpack backup.zip -o out --smart    # group loose top-level entries
+x unpack backup.zip --here            # beside the archive
+x unpack backup.zip --overwrite skip  # keep conflicting files
 ```
 
-Double-click a file entry, or select it and press Enter, to extract that entry to
-`$XDG_CACHE_HOME/x/preview` and open it with the default application. The table's
-context menu can extract, copy full names, and open the archive location.
+Smart layout keeps a single top-level item and groups multiple items under
+the archive name. An explicit destination uses direct extraction unless
+you add `--smart`. Use `x unpack -- -backup.zip` for a name starting with
+a dash. Use `x unpack list` or `x -- list` for an archive named `list`.
 
-## Extraction and compression paths
-
-Both dialogs show absolute paths. A leading `~` and relative paths are accepted
-and expanded when the dialog opens or the operation starts.
-
-The extract dialog applies smart extraction to the chosen destination and shows
-the folder that will actually receive the files. **Open the destination when
-finished** opens that resolved folder, including a subfolder added by smart
-extraction.
-
-Choose **Auto-rename** under **If the destination already exists** to keep
-existing data. A top-level folder `xxx` is written as
-`xxx_1` (then `xxx_2`, and so on), and a conflicting file keeps its extension:
-`report.txt` becomes `report_1.txt`. The resolved path preview updates before
-extraction starts.
-
-Add files and folders together with the single **Add…** picker; folders open
-with the **Open** button while their checkboxes select them.
-
-A new archive starts beside its first source and follows the source list. The
-main dialog shows **Will create**; expand **Advanced** only when you need to
-change the archive path. Changing the format updates the extension, and an
-automatic name avoids replacing the source or an existing archive.
-
-## Keyboard shortcuts
-
-The shortcuts follow Bandizip:
-
-| Action | Shortcut |
+| Overwrite mode | Behavior |
 | --- | --- |
-| Open archive | `Ctrl+O` |
-| New archive | `Ctrl+N` |
-| Extract file | `Ctrl+E` |
-| Test archive | `Ctrl+T` |
-| Close archive | `F4` |
-| Find files | `Ctrl+F` |
-| Select all | `Ctrl+A` |
-| Open selected entry | `Enter` |
-| Up one folder | `Backspace` |
-| Reload | `F5` |
-| Settings | `Ctrl+,` |
-| Open archive location | `Ctrl+Shift+O` |
+| `rename` (default) | Give the incoming file or folder a free name |
+| `skip` | Keep existing paths and skip conflicting entries |
+| `error` | Stop on a conflict |
+| `replace` | Replace existing files |
 
-The Extract toolbar button, **File → Extract File…**, and the table context
-menu open the same extract dialog. Choose the destination, whether a safe
-subfolder is created, and how existing paths are handled there. There are no
-separate quick-extract modes.
-
-## File manager integration
-
-Open **Settings → File manager integration** and choose **Register**. x writes a
-desktop entry and icon under `$XDG_DATA_HOME` (usually `~/.local/share`), then
-registers itself as the default handler for common archive formats. After that,
-double-clicking an archive in the file manager opens it in x, and **Open with**
-lists x for archives. **Remove** deletes the desktop entry and icon.
-
-The desktop entry points at the running executable, so register again after
-moving x to a different path.
-
-## Command line
-
-`x ARCHIVE` extracts. With no `-o` or `--here`, it uses smart extraction in the
-current folder. Giving a destination extracts directly into it; add `--smart`
-to keep smart layout there.
+## Inspect and verify
 
 ```bash
-x archive.zip                         # smart extraction in the current folder
-x archive.zip -o out                  # extract directly into out
-x archive.zip -o out --smart          # smart extraction under out
-x archive.zip --here                  # extract into the archive's folder
-x archive.zip --overwrite replace     # choose replace (default: rename)
-x archive.zip -p secret               # password for an encrypted archive
+x list backup.zip          # names and metadata
+x ls -1 backup.zip         # names only, one per line
+x test backup.zip          # verify file data
+x detect renamed.bin       # identify an archive
+x formats                  # supported formats and methods
 ```
 
-`pack` creates an archive. The output extension selects the format, or
-`--format` overrides it.
+Use `-f FORMAT` with `unpack`, `list` or `test` to override detection.
+
+## Passwords
 
 ```bash
-x pack Documents -o backup.zip        # ZIP by extension
-x pack Documents photos -o backup.7z  # 7Z by extension
-x pack Documents --format 7z          # backup 7z next to Documents
-x pack private -o private.zip -p secret --encrypt-headers
-x pack Documents -o backup.zip -l 9 --test
+x pack notes -o private.zip -e
+x pack notes -o private.7z --encrypt-headers -t
+x unpack private.7z -o restored
 ```
 
-Other commands:
+`-e` (`--encrypt`) prompts twice with input hidden. The 7z header option
+also hides file names. Listing, testing and unpacking prompt only when
+needed in an interactive terminal.
+
+For scripts, `--password-stdin` reads one line from standard input. Use it
+with `pack`, `unpack`, `list` or `test`. A password supplied with
+`-p PASSWORD` can appear in shell history and process listings.
+
+## Split volumes
 
 ```bash
-x list archive.zip
-x test archive.zip
-x detect renamed.bin
-x formats
-x --gui archive.zip                   # open in the desktop interface
+x pack Documents -o backup.7z -s 100M -t
+x list backup.7z.001
+x test backup.7z.001
+x unpack backup.7z.001 -o restored
 ```
 
-When an encrypted archive needs a password and `-p` is omitted, x prompts on an
-interactive terminal. `--overwrite` accepts `error`, `replace`, `skip`, or
-`rename`; new settings default to `rename` in both the desktop and terminal so
-existing files are kept. The engine detects archive content first, with the
-filename extension as a fallback, so renamed archives still open.
+Use `-s` (`--split`) with ZIP or 7z and a positive byte count or a binary
+size such as `64K`, `100M` or `2G`. x writes numbered files starting at
+`.001`. Existing parts are never replaced. Keep all parts together under
+their original names. You can open any part of the set.
 
-## Diagnostics
+## Scripts
 
-x writes a diagnostic log next to its settings, at
-`$XDG_CONFIG_HOME/x/x.log` (usually `~/.config/x/x.log`). The log is capped at
-2 MiB; when the next record would exceed that limit, old contents are cleared
-and a truncation marker is written.
+x writes results to standard output and diagnostics to standard error.
+`x list -1` omits the header and count. Exit codes are 0 for success,
+1 for operation failures and 2 for invalid arguments.
 
-```bash
-x log             # print the log path
-x log --open      # open the log folder
-```
-
-The same path is shown under **Settings → General → Log file**, with an
-**Open log folder** button. Set `X_LOG_LEVEL=debug` for detailed records.
+Existing scripts can still use `create` and `c` for `pack`, `extract` for
+`unpack`, `ls` for `list` and `--volume-size` for `--split`.
+x creates no configuration directory, history or log files.

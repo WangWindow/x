@@ -9,5 +9,8 @@ description = "Archive operations, filesystem adapters and extraction policies f
 [dependencies]
 format7z = { workspace = true }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { workspace = true }
+
 [lints]
 workspace = true

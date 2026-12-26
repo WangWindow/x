@@ -234,7 +234,8 @@ pub struct CreateOptions {
     pub solid: Option<bool>,
     /// Whether archive headers should be encrypted when supported.
     pub header_encryption: bool,
-    /// Requested volume size for multi-volume output.
+    /// Numbered ZIP or 7z part size in bytes for x-archive path operations.
+    /// The low-level single-stream encoder cannot publish sibling files.
     pub volume_size: Option<u64>,
 }
 
@@ -281,6 +282,8 @@ pub struct OperationReport {
     pub entries_seen: u64,
     /// Entries completed successfully.
     pub entries_completed: u64,
+    /// Symbolic links omitted by a filesystem source before encoding.
+    pub symlinks_skipped: u64,
     /// Bytes read from archive/source entries.
     pub bytes_read: u64,
     /// Bytes written to archive/output entries.

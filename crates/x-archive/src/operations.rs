@@ -1,7 +1,7 @@
 //! High-level archive operations used by the x applications.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::fs::{self, File};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -18,6 +18,7 @@ use crate::filesystem::{
 };
 use crate::policy::ExtractionPolicy;
 use crate::smart_extract::{CollisionPolicy, smart_destination_name};
+use crate::volumes;
 
 /// The progress sink shared by one archive operation.
 pub type ProgressSink = Arc<dyn ProgressReporter + Send + Sync>;
@@ -65,6 +66,12 @@ impl ArchiveOptions {
     pub fn with_cancellation(mut self, cancellation: CancellationToken) -> Self {
         self.cancellation = cancellation;
         self
+    }
+
+    /// Uses one known password for listing, testing and extracting.
+    #[must_use]
+    pub fn with_password(self, password: Password) -> Self {
+        self.with_password_provider(Arc::new(StaticPassword(password)))
     }
 
     /// Replaces the password provider.
@@ -127,20 +134,42 @@ pub struct FormatOption {
     pub extension: String,
     /// Writable compression methods.
     pub methods: Vec<String>,
+    /// Options that can be offered for this handler.
+    pub capabilities: Vec<FormatCapability>,
+}
+
+fn volume_provider(path: &Path) -> Arc<dyn format7z::VolumeProvider> {
+    if volumes::is_numbered_volume(path) {
+        Arc::new(NoVolumeProvider)
+    } else {
+        Arc::new(FileVolumeProvider::new(path))
+    }
 }
 
 /// Opens and lists an archive.
 pub fn load_archive(path: PathBuf, options: &ArchiveOptions) -> ArchiveResult<LoadedArchive> {
     let path = resolve_split_archive_path(path);
     let engine = load_engine()?;
-    let mut archive = File::open(&path)?;
-    let volumes = Arc::new(FileVolumeProvider::new(path.clone()));
+    let mut archive = volumes::open(&path)?;
+    let volumes = volume_provider(&path);
     let context = options.context(volumes);
     let mut collector = EntryCollector::default();
     if let Some(format) = &options.format {
         engine.list_format(format, &mut archive, &mut collector, &context)?;
     } else {
-        engine.list(&mut archive, &context, &mut collector)?;
+        let report = engine.list(&mut archive, &context, &mut collector)?;
+        // The permissive Base64 handler accepts short ASCII strings, including
+        // damaged archives with no valid header.
+        if report
+            .format
+            .as_ref()
+            .is_some_and(|id| id.as_str() == "base64")
+            && path.extension().is_some_and(|ext| {
+                ext.eq_ignore_ascii_case("zip") || ext.eq_ignore_ascii_case("7z")
+            })
+        {
+            return Err(ArchiveError::DataError("invalid archive header".into()));
+        }
     }
     let folders = build_folder_map(&collector.entries);
     Ok(LoadedArchive {
@@ -159,22 +188,14 @@ pub fn extract_archive(
     restore_metadata: bool,
     options: &ArchiveOptions,
 ) -> ArchiveResult<OperationReport> {
-    let engine = load_engine()?;
-    let mut input = File::open(&archive.path)?;
-    let volumes = Arc::new(FileVolumeProvider::new(archive.path.clone()));
-    let context = options.context(volumes);
-    let mut sink = SelectionSink::new(destination, selected, overwrite, options.policy);
-    let extract = ExtractOptions {
+    extract_archive_path(
+        &archive.path,
+        destination,
+        selected,
+        overwrite,
         restore_metadata,
-        ..ExtractOptions::default()
-    };
-    let report = if let Some(format) = &options.format {
-        engine.extract_format(format, &mut input, &mut sink, &extract, &context)?
-    } else {
-        engine.extract(&mut input, &context, &mut sink, &extract)?
-    };
-    sink.finalize()?;
-    Ok(report)
+        options,
+    )
 }
 
 /// Tests all compressed data in an archive.
@@ -182,15 +203,7 @@ pub fn test_archive(
     archive: &LoadedArchive,
     options: &ArchiveOptions,
 ) -> ArchiveResult<OperationReport> {
-    let engine = load_engine()?;
-    let mut input = File::open(&archive.path)?;
-    let volumes = Arc::new(FileVolumeProvider::new(archive.path.clone()));
-    let context = options.context(volumes);
-    if let Some(format) = &options.format {
-        engine.test_format(format, &mut input, &TestOptions::default(), &context)
-    } else {
-        engine.test(&mut input, &context, &TestOptions::default())
-    }
+    test_archive_path(&archive.path, options)
 }
 
 /// Tests an archive by path without listing it first.
@@ -200,8 +213,8 @@ pub fn test_archive_path(
 ) -> ArchiveResult<OperationReport> {
     let path = resolve_split_archive_path(path.into());
     let engine = load_engine()?;
-    let mut input = File::open(&path)?;
-    let volumes = Arc::new(FileVolumeProvider::new(path));
+    let mut input = volumes::open(&path)?;
+    let volumes = volume_provider(&path);
     let context = options.context(volumes);
     if let Some(format) = &options.format {
         engine.test_format(format, &mut input, &TestOptions::default(), &context)
@@ -221,8 +234,8 @@ pub fn extract_archive_path(
 ) -> ArchiveResult<OperationReport> {
     let path = resolve_split_archive_path(path.into());
     let engine = load_engine()?;
-    let mut input = File::open(&path)?;
-    let volumes = Arc::new(FileVolumeProvider::new(path));
+    let mut input = volumes::open(&path)?;
+    let volumes = volume_provider(&path);
     let context = options.context(volumes);
     let mut sink = SelectionSink::new(destination, selected, overwrite, options.policy);
     let extract = ExtractOptions {
@@ -239,6 +252,13 @@ pub fn extract_archive_path(
 }
 
 /// Creates an archive from one or more host filesystem roots.
+///
+/// The returned report measures the final file size in bytes, excluding any
+/// header rewrites. When requested, verification runs before publication.
+/// Symbolic links inside directories are skipped and counted in the report.
+/// A symbolic link selected directly is an error.
+/// With `volume_size`, ZIP and 7z create numbered parts starting at `.001`.
+/// Existing parts are never replaced, even when replacing a single file is allowed.
 pub fn create_archive(
     sources: Vec<PathBuf>,
     output: PathBuf,
@@ -247,6 +267,49 @@ pub fn create_archive(
     test_after: bool,
     options: &ArchiveOptions,
 ) -> ArchiveResult<OperationReport> {
+    if create.volume_size.is_some() {
+        return create_new_archive(sources, output, format, create, test_after, options);
+    }
+    let (archive, report) = encode_archive(sources, output, format, create, test_after, options)?;
+    archive.commit()?;
+    Ok(report)
+}
+
+/// Creates an archive only if its output path is still free at publication.
+///
+/// This is the non-replacing counterpart of [`create_archive`] for automatic
+/// operations that do not ask the user to confirm overwriting a file.
+pub fn create_new_archive(
+    sources: Vec<PathBuf>,
+    output: PathBuf,
+    format: ArchiveFormatId,
+    create: CreateOptions,
+    test_after: bool,
+    options: &ArchiveOptions,
+) -> ArchiveResult<OperationReport> {
+    let mut create = create;
+    let size = create.volume_size.take();
+    if let Some(size) = size {
+        volumes::validate(&output, format.as_str(), size)?;
+    }
+    let (archive, report) =
+        encode_archive(sources, output.clone(), format, create, test_after, options)?;
+    if let Some(size) = size {
+        volumes::publish(archive, &output, size, &options.cancellation)?;
+    } else {
+        archive.commit_new()?;
+    }
+    Ok(report)
+}
+
+fn encode_archive(
+    sources: Vec<PathBuf>,
+    output: PathBuf,
+    format: ArchiveFormatId,
+    create: CreateOptions,
+    test_after: bool,
+    options: &ArchiveOptions,
+) -> ArchiveResult<(AtomicFile, OperationReport)> {
     for source in &sources {
         validate_output_path(source, &output)?;
     }
@@ -259,17 +322,27 @@ pub fn create_archive(
             .without_progress()
             .with_password_provider(Arc::new(StaticPassword(password.clone())))
     });
-    let report = engine.create(&format, &mut source, &mut archive, &create, &context)?;
-    archive.commit()?;
+    let mut report = engine.create(&format, &mut source, &mut archive, &create, &context)?;
+    report.symlinks_skipped = source.symlinks_skipped();
+    match report.symlinks_skipped {
+        0 => {}
+        1 => report.warnings.push("skipped 1 symbolic link".to_owned()),
+        count => report
+            .warnings
+            .push(format!("skipped {count} symbolic links")),
+    }
+    // Seekable formats can write the same header twice. Count it only once.
+    report.bytes_written = std::io::Seek::seek(&mut archive, std::io::SeekFrom::End(0))?;
     if test_after {
-        let mut created = File::open(output)?;
-        engine.test(
-            &mut created,
-            test_context.as_ref().unwrap_or(&context),
+        engine.test_format(
+            &format,
+            archive.verification_reader()?,
             &TestOptions::default(),
+            test_context.as_ref().unwrap_or(&context),
         )?;
     }
-    Ok(report)
+    context.check_cancelled()?;
+    Ok((archive, report))
 }
 
 /// Detects the archive format from content and filename.
@@ -278,9 +351,9 @@ pub fn detect_archive(
     options: &ArchiveOptions,
 ) -> ArchiveResult<format7z::DetectionResult> {
     let path = resolve_split_archive_path(path);
-    let mut archive = File::open(&path)?;
+    let mut archive = volumes::open(&path)?;
     let hint = format7z::sniff_prefix(&mut archive, Some(&path.to_string_lossy()))?;
-    let context = options.context(Arc::new(FileVolumeProvider::new(path)));
+    let context = options.context(volume_provider(&path));
     load_engine()?.detect(&mut archive, Some(&hint), &context)
 }
 
@@ -447,6 +520,7 @@ pub fn creation_formats() -> ArchiveResult<Vec<FormatOption>> {
                 .find(|extension| !extension.is_empty() && *extension != "*")
                 .unwrap_or(descriptor.id.as_str())
                 .to_owned(),
+            capabilities: descriptor.capabilities.clone(),
             methods: descriptor
                 .methods
                 .iter()
@@ -459,7 +533,7 @@ pub fn creation_formats() -> ArchiveResult<Vec<FormatOption>> {
     Ok(formats)
 }
 
-fn load_engine() -> ArchiveResult<ArchiveEngine> {
+pub(crate) fn load_engine() -> ArchiveResult<ArchiveEngine> {
     ArchiveEngine::load().map_err(|error| ArchiveError::backend("Format7zF", error.to_string()))
 }
 
@@ -496,8 +570,7 @@ pub fn build_folder_map(entries: &[ArchiveEntry]) -> BTreeMap<String, Vec<String
     map
 }
 
-/// A provider that supplies an already known password, used to verify a
-/// freshly encrypted archive without asking the user again.
+/// Provides a known password without requiring a prompt callback.
 struct StaticPassword(Password);
 
 impl PasswordProvider for StaticPassword {
@@ -583,7 +656,10 @@ fn existing_names(path: &Path) -> ArchiveResult<HashSet<String>> {
 }
 
 fn archive_stem(path: &Path) -> String {
-    path.file_stem()
+    let base = volumes::base_path(path);
+    base.as_deref()
+        .unwrap_or(path)
+        .file_stem()
         .and_then(|name| name.to_str())
         .filter(|name| !name.is_empty())
         .unwrap_or("archive")
@@ -790,5 +866,174 @@ mod tests {
         assert_eq!(layout.root, base.join("foo"));
 
         fs::remove_dir_all(root).expect("cleanup");
+    }
+
+    #[test]
+    fn simple_api_infers_formats_and_preserves_conflicts() {
+        for format in ["zip", "7z"] {
+            let root = temp_root(format);
+            let input = root.join("work");
+            fs::create_dir_all(&input).unwrap();
+            fs::write(input.join("资料.txt"), "hello").unwrap();
+            let archive = root.join(format!("backup.{format}"));
+            let report = crate::pack([&input], &archive).unwrap();
+            let original = fs::read(&archive).unwrap();
+            assert_eq!(report.bytes_written, original.len() as u64);
+            assert!(crate::pack([&input], &archive).is_err());
+            assert_eq!(fs::read(&archive).unwrap(), original);
+            let extracted = crate::extract(&archive, &root).unwrap();
+            assert_eq!(extracted, root.join("work_1"));
+            assert_eq!(
+                fs::read_to_string(extracted.join("资料.txt")).unwrap(),
+                "hello"
+            );
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn directory_creation_skips_symlinks_without_reading_their_targets() {
+        use std::os::unix::fs::symlink;
+
+        let root = temp_root("source-links");
+        let source = root.join("slides");
+        let folder = source.join("资料");
+        let external = root.join("outside");
+        fs::create_dir_all(&folder).unwrap();
+        fs::create_dir(&external).unwrap();
+        fs::write(external.join("private"), b"external").unwrap();
+        fs::write(folder.join("notes"), b"internal").unwrap();
+        symlink(&external, folder.join("外部项目")).unwrap();
+        symlink("notes", folder.join("copy")).unwrap();
+        symlink("missing", folder.join("dangling")).unwrap();
+        symlink("..", folder.join("cycle")).unwrap();
+
+        for format in ["zip", "7z"] {
+            let output = root.join(format!("slides.{format}"));
+            let report = crate::pack([&source], &output).unwrap();
+            assert_eq!(report.symlinks_skipped, 4);
+            assert_eq!(report.warnings.len(), 1);
+            let loaded = load_archive(output.clone(), &ArchiveOptions::default()).unwrap();
+            let names: BTreeSet<_> = loaded.entries.iter().map(|e| e.name.as_str()).collect();
+            assert_eq!(
+                names,
+                BTreeSet::from(["slides", "slides/资料", "slides/资料/notes"])
+            );
+            let restored = root.join(format);
+            crate::extract(output, &restored).unwrap();
+            assert_eq!(
+                fs::read(restored.join("slides/资料/notes")).unwrap(),
+                b"internal"
+            );
+        }
+        assert_eq!(fs::read_link(folder.join("外部项目")).unwrap(), external);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_explicit_symlink_is_rejected_before_publication() {
+        let root = temp_root("selected-link");
+        fs::create_dir_all(&root).unwrap();
+        let link = root.join("link");
+        std::os::unix::fs::symlink(&root, &link).unwrap();
+        let output = root.join("link.zip");
+        for selected in [link.clone(), link.join("")] {
+            let error = crate::pack([selected], &output).unwrap_err();
+            assert!(matches!(error, format7z::ArchiveError::PathViolation(_)));
+        }
+        assert!(!output.exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn cancellation_during_verification_does_not_publish_the_output() {
+        use crate::{CancellationToken, OperationKind, ProgressEvent};
+        use std::sync::Arc;
+
+        for existing in [true, false] {
+            let root = temp_root("verification");
+            fs::create_dir_all(&root).unwrap();
+            let input = root.join("file.txt");
+            let output = root.join("file.zip");
+            fs::write(&input, "new content").unwrap();
+            if existing {
+                fs::write(&output, "keep me").unwrap();
+            }
+            let token = CancellationToken::new();
+            let cancel = token.clone();
+            let options = ArchiveOptions::default()
+                .with_cancellation(token.clone())
+                .with_progress(Arc::new(move |event| {
+                    if matches!(
+                        event,
+                        ProgressEvent::Started {
+                            operation: OperationKind::Test,
+                            ..
+                        }
+                    ) {
+                        cancel.cancel();
+                    }
+                }));
+            let result = create_archive(
+                vec![input],
+                output.clone(),
+                ArchiveFormatId::new("zip"),
+                CreateOptions::default(),
+                true,
+                &options,
+            );
+            assert!(token.is_cancelled());
+            assert!(result.is_err());
+            assert_eq!(output.exists(), existing);
+            if existing {
+                assert_eq!(fs::read(&output).unwrap(), b"keep me");
+            }
+            assert_eq!(
+                fs::read_dir(&root).unwrap().count(),
+                1 + usize::from(existing)
+            );
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn encrypted_archives_accept_a_known_password_without_a_prompt() {
+        use crate::{Password, test_archive_path};
+        for format in ["zip", "7z"] {
+            let root = temp_root("known-password");
+            fs::create_dir_all(&root).unwrap();
+            let file = root.join("report.txt");
+            let output = root.join(format!("backup.{format}"));
+            fs::write(&file, "sample").unwrap();
+            let create = CreateOptions {
+                header_encryption: format == "7z",
+                password: Some(Password::new("example")),
+                ..CreateOptions::default()
+            };
+            create_archive(
+                vec![file],
+                output.clone(),
+                ArchiveFormatId::new(format),
+                create,
+                true,
+                &ArchiveOptions::default(),
+            )
+            .unwrap();
+            let options = ArchiveOptions::default().with_password(Password::new("example"));
+            test_archive_path(&output, &options).unwrap();
+            let destination = root.join("out");
+            crate::extract_with_options(
+                &output,
+                &destination,
+                true,
+                OverwritePolicy::Rename,
+                &options,
+            )
+            .unwrap();
+            assert_eq!(fs::read(destination.join("report.txt")).unwrap(), b"sample");
+            fs::remove_dir_all(root).unwrap();
+        }
     }
 }

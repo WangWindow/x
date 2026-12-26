@@ -34,10 +34,16 @@ pub fn resolve_split_archive_path(path: impl AsRef<Path>) -> PathBuf {
     };
     let candidate = parent.join(primary_name);
     if candidate.is_file() {
-        candidate
-    } else {
-        path.to_owned()
+        return candidate;
     }
+    // At part 1000 a three-digit series grows by one digit.
+    if let Some(base) = crate::volumes::base_path(path) {
+        let first = crate::volumes::first_volume_path(base);
+        if first.is_file() {
+            return first;
+        }
+    }
+    path.to_owned()
 }
 
 /// Opens sibling files requested by the native split-archive callback.
@@ -186,6 +192,22 @@ impl AtomicFile {
         })
     }
 
+    /// Reads the same temporary file the encoder wrote, before publication.
+    pub(crate) fn verification_reader(&mut self) -> io::Result<&mut File> {
+        self.file.flush()?;
+        self.file.rewind()?;
+        Ok(&mut self.file)
+    }
+
+    /// Publish without replacing a path created while the encoder was running.
+    pub(crate) fn commit_new(mut self) -> ArchiveResult<()> {
+        self.file.flush()?;
+        self.file.sync_all()?;
+        publish_new(&self.temporary, &self.target)?;
+        self.committed = true;
+        Ok(())
+    }
+
     /// Flushes and publishes the temporary file at its target path.
     pub fn commit(mut self) -> ArchiveResult<()> {
         self.file.flush()?;
@@ -194,6 +216,19 @@ impl AtomicFile {
         self.committed = true;
         Ok(())
     }
+}
+
+#[cfg(target_os = "linux")]
+fn publish_new(temporary: &Path, target: &Path) -> io::Result<()> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    renameat_with(CWD, temporary, CWD, target, RenameFlags::NOREPLACE)?;
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn publish_new(temporary: &Path, target: &Path) -> io::Result<()> {
+    fs::hard_link(temporary, target)?;
+    fs::remove_file(temporary)
 }
 
 impl Write for AtomicFile {
@@ -230,6 +265,7 @@ struct SourceItem {
 pub struct FileSystemSource {
     items: Vec<SourceItem>,
     cursor: usize,
+    symlinks_skipped: u64,
 }
 
 impl FileSystemSource {
@@ -239,6 +275,9 @@ impl FileSystemSource {
     }
 
     /// Creates one deterministic source from several files or directories.
+    ///
+    /// A symbolic link passed as a root is rejected. Links encountered inside
+    /// directories are omitted and counted by [Self::symlinks_skipped].
     pub fn from_paths(paths: impl IntoIterator<Item = PathBuf>) -> ArchiveResult<Self> {
         let mut roots = paths.into_iter().collect::<Vec<_>>();
         if roots.is_empty() {
@@ -254,17 +293,11 @@ impl FileSystemSource {
         });
 
         let mut items = Vec::new();
+        let mut symlinks_skipped = 0;
         let mut next_id = 0_u64;
         let mut root_names = HashSet::new();
         for path in roots {
-            let metadata = fs::symlink_metadata(&path)?;
-            if metadata.file_type().is_symlink() {
-                return Err(ArchiveError::PathViolation(format!(
-                    "source path is a symbolic link: {}",
-                    path.display()
-                )));
-            }
-
+            let metadata = source_metadata(&path)?;
             let root_name = source_name(&path)?;
             if !root_names.insert(root_name.clone()) {
                 return Err(ArchiveError::InvalidInput(format!(
@@ -292,7 +325,8 @@ impl FileSystemSource {
                         &metadata,
                     ),
                 });
-                collect_directory(&path, &root_entry_name, &mut next_id, &mut items)?;
+                symlinks_skipped +=
+                    collect_directory(&path, &root_entry_name, &mut next_id, &mut items)?;
             } else {
                 return Err(ArchiveError::Unsupported(format!(
                     "source path is not a regular file or directory: {}",
@@ -300,7 +334,17 @@ impl FileSystemSource {
                 )));
             }
         }
-        Ok(Self { items, cursor: 0 })
+        Ok(Self {
+            items,
+            cursor: 0,
+            symlinks_skipped,
+        })
+    }
+
+    /// Number of symbolic links skipped while walking the selected directories.
+    #[must_use]
+    pub fn symlinks_skipped(&self) -> u64 {
+        self.symlinks_skipped
     }
 }
 
@@ -624,12 +668,16 @@ impl EntrySink for FileSystemSink {
         match outcome {
             EntryOutcome::Written { .. } => {
                 if let Some(pending) = self.pending_file.take() {
-                    if self.overwrite == OverwritePolicy::Error && path_exists(&pending.destination)
-                    {
+                    let result = match self.overwrite {
+                        OverwritePolicy::Replace => {
+                            fs::rename(&pending.temporary, &pending.destination)
+                        }
+                        _ => publish_new(&pending.temporary, &pending.destination),
+                    };
+                    if let Err(error) = result {
                         let _ = fs::remove_file(&pending.temporary);
-                        return Err(existing_path_error(&pending.destination));
+                        return Err(error.into());
                     }
-                    fs::rename(&pending.temporary, &pending.destination)?;
                     apply_metadata(&pending.destination, entry, &self.policy)?;
                 } else if let Some(directory) = self.pending_directory.take() {
                     apply_metadata(&directory, entry, &self.policy)?;
@@ -654,15 +702,21 @@ impl Drop for FileSystemSink {
     }
 }
 
-/// Rejects output paths that would overwrite the source or be created below a source directory.
-pub fn validate_output_path(source: &Path, output: &Path) -> ArchiveResult<()> {
-    let source_metadata = fs::symlink_metadata(source)?;
-    if source_metadata.file_type().is_symlink() {
+fn source_metadata(source: &Path) -> ArchiveResult<Metadata> {
+    // A trailing slash would force the OS to resolve a directory link.
+    let metadata = fs::symlink_metadata(source.components().as_path())?;
+    if metadata.file_type().is_symlink() {
         return Err(ArchiveError::PathViolation(format!(
-            "source path is a symbolic link: {}",
+            "source path is a symbolic link, select its target directly: {}",
             source.display()
         )));
     }
+    Ok(metadata)
+}
+
+/// Rejects output paths that would overwrite the source or be created below a source directory.
+pub fn validate_output_path(source: &Path, output: &Path) -> ArchiveResult<()> {
+    let source_metadata = source_metadata(source)?;
     let source = fs::canonicalize(source)?;
     let output = canonicalize_or_append(output)?;
     if source == output || (source_metadata.is_dir() && output.starts_with(&source)) {
@@ -679,17 +733,17 @@ fn collect_directory(
     prefix: &EntryName,
     next_id: &mut u64,
     items: &mut Vec<SourceItem>,
-) -> ArchiveResult<()> {
+) -> ArchiveResult<u64> {
+    let mut symlinks_skipped = 0;
     let mut children = fs::read_dir(directory)?.collect::<Result<Vec<_>, _>>()?;
     children.sort_by_key(|entry| entry.file_name());
     for child in children {
         let path = child.path();
         let metadata = fs::symlink_metadata(&path)?;
         if metadata.file_type().is_symlink() {
-            return Err(ArchiveError::Unsupported(format!(
-                "source contains a symbolic link: {}",
-                path.display()
-            )));
+            // Never resolve a target during traversal, even to check if it exists.
+            symlinks_skipped += 1;
+            continue;
         }
         let child_name = child.file_name().into_string().map_err(|_| {
             ArchiveError::InvalidInput("source filename is not valid UTF-8".to_owned())
@@ -710,10 +764,10 @@ fn collect_directory(
             entry: entry_from_metadata(next_entry_id(next_id)?, name.clone(), kind, &metadata),
         });
         if kind == EntryKind::Directory {
-            collect_directory(&path, &name, next_id, items)?;
+            symlinks_skipped += collect_directory(&path, &name, next_id, items)?;
         }
     }
-    Ok(())
+    Ok(symlinks_skipped)
 }
 
 fn entry_from_metadata(
@@ -957,6 +1011,18 @@ mod tests {
             .expect("clock should be after epoch")
             .as_nanos();
         std::env::temp_dir().join(format!("x-{label}-{}-{nanos}", std::process::id()))
+    }
+
+    #[test]
+    fn automatic_publication_preserves_a_late_conflict() {
+        let root = temp_root("late-conflict");
+        let target = root.join("archive.zip");
+        let output = super::AtomicFile::create(&target).unwrap();
+        fs::write(&target, b"keep me").unwrap();
+        assert!(output.commit_new().is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"keep me");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

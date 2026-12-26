@@ -1,4 +1,4 @@
-//! Small value formatters shared by the CLI and the desktop interface.
+//! Byte counts and UTC timestamps for the archive listing.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -20,32 +20,7 @@ pub fn format_bytes(bytes: u64) -> String {
     }
 }
 
-/// Formats a transfer rate in bytes per second.
-#[must_use]
-pub fn format_speed(bytes_per_second: f64) -> String {
-    if !bytes_per_second.is_finite() || bytes_per_second <= 0.0 {
-        return String::from("—");
-    }
-    format!("{}/s", format_bytes(bytes_per_second.round() as u64))
-}
-
-/// Formats a duration in seconds as `m:ss` or `h:mm:ss`.
-#[must_use]
-pub fn format_duration(seconds: u64) -> String {
-    let hours = seconds / 3600;
-    let minutes = (seconds % 3600) / 60;
-    let seconds = seconds % 60;
-    if hours > 0 {
-        format!("{hours}:{minutes:02}:{seconds:02}")
-    } else {
-        format!("{minutes}:{seconds:02}")
-    }
-}
-
 /// Formats a timestamp as UTC `YYYY-MM-DD HH:MM`.
-///
-/// Archive timestamps are displayed in UTC to avoid a platform timezone
-/// dependency; the archive browser is about the files, not the local clock.
 #[must_use]
 pub fn format_timestamp(time: SystemTime) -> String {
     let seconds = time
@@ -81,20 +56,13 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_bytes, format_duration, format_timestamp};
+    use super::{format_bytes, format_timestamp};
     use std::time::{Duration, UNIX_EPOCH};
 
     #[test]
     fn formats_binary_sizes() {
         assert_eq!(format_bytes(512), "512 B");
         assert_eq!(format_bytes(2048), "2.0 KiB");
-    }
-
-    #[test]
-    fn formats_durations() {
-        assert_eq!(format_duration(5), "0:05");
-        assert_eq!(format_duration(65), "1:05");
-        assert_eq!(format_duration(3661), "1:01:01");
     }
 
     #[test]

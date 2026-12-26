@@ -6,8 +6,8 @@ use super::ffi;
 use super::loader;
 use super::streams::OutputCallbacks;
 use crate::{
-    ArchiveError, ArchiveResult, CreateOptions, EntryKind, EntrySource, FormatDescriptor,
-    OperationContext, OperationKind, OperationReport, UpdateOptions, WriteSeek,
+    ArchiveError, ArchiveResult, CreateOptions, EntryKind, EntrySource, FormatCapability,
+    FormatDescriptor, OperationContext, OperationKind, OperationReport, UpdateOptions, WriteSeek,
 };
 
 pub fn create(
@@ -63,6 +63,44 @@ fn run_update(
     context: &OperationContext,
 ) -> ArchiveResult<OperationReport> {
     context.check_cancelled()?;
+    for (requested, capability, name) in [
+        (
+            options.password.is_some(),
+            FormatCapability::Password,
+            "password protection",
+        ),
+        (
+            options.header_encryption,
+            FormatCapability::HeaderEncryption,
+            "header encryption",
+        ),
+        (
+            options.solid.is_some(),
+            FormatCapability::Solid,
+            "solid mode",
+        ),
+    ] {
+        if requested && !descriptor.supports(capability) {
+            return Err(ArchiveError::unsupported(format!(
+                "{} does not support {name}",
+                descriptor.name
+            )));
+        }
+    }
+    if options
+        .password
+        .as_ref()
+        .is_some_and(|value| value.as_bytes().is_empty())
+    {
+        return Err(ArchiveError::invalid_input(
+            "archive password cannot be empty",
+        ));
+    }
+    if options.header_encryption && options.password.is_none() {
+        return Err(ArchiveError::invalid_input(
+            "header encryption requires a password",
+        ));
+    }
     if options.volume_size.is_some() {
         return Err(ArchiveError::unsupported(
             "multi-volume output is not implemented by the Format7zF Rust bridge",
