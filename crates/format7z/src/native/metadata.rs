@@ -52,16 +52,16 @@ struct OwnedMethod {
 
 pub fn collect(runtime: &NativeRuntime) -> Result<RuntimeMetadata, Format7zError> {
     let mut owned_formats = Vec::new();
-    let mut format_error = ffi::Pulp7zError::default();
+    let mut format_error = ffi::Format7zBridgeError::default();
     let format_status = unsafe {
-        ffi::pulp7z_bridge_enumerate_formats(
+        ffi::format7z_bridge_enumerate_formats(
             runtime.bridge(),
             collect_format,
             (&mut owned_formats as *mut Vec<OwnedFormat>).cast::<c_void>(),
             &mut format_error,
         )
     };
-    if format_status != ffi::PULP7Z_OK {
+    if format_status != ffi::FORMAT7Z_OK {
         return Err(Format7zError::Bridge {
             status: format_status,
             message: format_error_message(&format_error, "format enumeration failed"),
@@ -69,16 +69,16 @@ pub fn collect(runtime: &NativeRuntime) -> Result<RuntimeMetadata, Format7zError
     }
 
     let mut owned_methods = Vec::new();
-    let mut method_error = ffi::Pulp7zError::default();
+    let mut method_error = ffi::Format7zBridgeError::default();
     let method_status = unsafe {
-        ffi::pulp7z_bridge_enumerate_methods(
+        ffi::format7z_bridge_enumerate_methods(
             runtime.bridge(),
             collect_method,
             (&mut owned_methods as *mut Vec<OwnedMethod>).cast::<c_void>(),
             &mut method_error,
         )
     };
-    if method_status != ffi::PULP7Z_OK {
+    if method_status != ffi::FORMAT7Z_OK {
         return Err(Format7zError::Bridge {
             status: method_status,
             message: format_error_message(&method_error, "method enumeration failed"),
@@ -90,15 +90,18 @@ pub fn collect(runtime: &NativeRuntime) -> Result<RuntimeMetadata, Format7zError
     Ok(RuntimeMetadata { formats, methods })
 }
 
-unsafe extern "C" fn collect_format(user: *mut c_void, info: *const ffi::Pulp7zFormatInfo) -> i32 {
+unsafe extern "C" fn collect_format(
+    user: *mut c_void,
+    info: *const ffi::Format7zFormatInfo,
+) -> i32 {
     if user.is_null() || info.is_null() {
-        return ffi::PULP7Z_INVALID_ARGUMENT;
+        return ffi::FORMAT7Z_INVALID_ARGUMENT;
     }
     let Some(info) = (unsafe { info.as_ref() }) else {
-        return ffi::PULP7Z_INVALID_ARGUMENT;
+        return ffi::FORMAT7Z_INVALID_ARGUMENT;
     };
     let Some(formats) = (unsafe { user.cast::<Vec<OwnedFormat>>().as_mut() }) else {
-        return ffi::PULP7Z_INVALID_ARGUMENT;
+        return ffi::FORMAT7Z_INVALID_ARGUMENT;
     };
 
     let name = copy_text(info.name, info.name_len);
@@ -116,18 +119,21 @@ unsafe extern "C" fn collect_format(user: *mut c_void, info: *const ffi::Pulp7zF
         signature: copy_bytes(info.signature, info.signature_len),
         multi_signature: copy_bytes(info.multi_signature, info.multi_signature_len),
     });
-    ffi::PULP7Z_OK
+    ffi::FORMAT7Z_OK
 }
 
-unsafe extern "C" fn collect_method(user: *mut c_void, info: *const ffi::Pulp7zMethodInfo) -> i32 {
+unsafe extern "C" fn collect_method(
+    user: *mut c_void,
+    info: *const ffi::Format7zMethodInfo,
+) -> i32 {
     if user.is_null() || info.is_null() {
-        return ffi::PULP7Z_INVALID_ARGUMENT;
+        return ffi::FORMAT7Z_INVALID_ARGUMENT;
     }
     let Some(info) = (unsafe { info.as_ref() }) else {
-        return ffi::PULP7Z_INVALID_ARGUMENT;
+        return ffi::FORMAT7Z_INVALID_ARGUMENT;
     };
     let Some(methods) = (unsafe { user.cast::<Vec<OwnedMethod>>().as_mut() }) else {
-        return ffi::PULP7Z_INVALID_ARGUMENT;
+        return ffi::FORMAT7Z_INVALID_ARGUMENT;
     };
     methods.push(OwnedMethod {
         index: info.index,
@@ -137,7 +143,7 @@ unsafe extern "C" fn collect_method(user: *mut c_void, info: *const ffi::Pulp7zM
         name: copy_text(info.name, info.name_len),
         description: copy_text(info.description, info.description_len),
     });
-    ffi::PULP7Z_OK
+    ffi::FORMAT7Z_OK
 }
 
 fn build_formats(owned: Vec<OwnedFormat>, methods: &[CompressionMethod]) -> Vec<FormatDescriptor> {
@@ -388,7 +394,7 @@ fn copy_bytes(pointer: *const u8, length: u32) -> Vec<u8> {
     unsafe { slice::from_raw_parts(pointer, length as usize).to_vec() }
 }
 
-fn format_error_message(error: &ffi::Pulp7zError, fallback: &str) -> String {
+fn format_error_message(error: &ffi::Format7zBridgeError, fallback: &str) -> String {
     let length = error
         .message
         .iter()

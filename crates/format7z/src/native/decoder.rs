@@ -469,13 +469,13 @@ impl ArchiveEngine {
         let mut ignored = IgnoreEntryVisitor;
         let mut state = ListState::new(&mut ignored, context);
         let open_callbacks = state.open_callbacks();
-        let mut native_error = ffi::Pulp7zError::default();
+        let mut native_error = ffi::Format7zBridgeError::default();
         let status = {
             let runtime = self.runtime.lock().map_err(|_| {
                 ArchiveError::Internal("native provider mutex is poisoned".to_owned())
             })?;
             unsafe {
-                ffi::pulp7z_bridge_copy_entry(
+                ffi::format7z_bridge_copy_entry(
                     runtime.bridge(),
                     class_id.as_ptr(),
                     super::codec_threads(descriptor, context),
@@ -508,10 +508,10 @@ impl ArchiveEngine {
             return Err(error);
         }
         state_result?;
-        if status == ffi::PULP7Z_STREAM_UNAVAILABLE {
+        if status == ffi::FORMAT7Z_STREAM_UNAVAILABLE {
             return Ok(false);
         }
-        if status != ffi::PULP7Z_OK {
+        if status != ffi::FORMAT7Z_OK {
             return Err(loader::native_status_error(
                 status,
                 &native_error,
@@ -631,13 +631,13 @@ impl ArchiveEngine {
             let mut ignored = IgnoreEntryVisitor;
             let mut state = ListState::new(&mut ignored, context);
             let open_callbacks = state.volume_only_callbacks();
-            let mut native_error = ffi::Pulp7zError::default();
+            let mut native_error = ffi::Format7zBridgeError::default();
             let status = {
                 let runtime = self.runtime.lock().map_err(|_| {
                     ArchiveError::Internal("native provider mutex is poisoned".to_owned())
                 })?;
                 unsafe {
-                    ffi::pulp7z_bridge_probe(
+                    ffi::format7z_bridge_probe(
                         runtime.bridge(),
                         class_id.as_ptr(),
                         callbacks.raw(),
@@ -650,7 +650,7 @@ impl ArchiveEngine {
             if let Some(error) = callbacks.take_error() {
                 return Err(error);
             }
-            if matches!(status, ffi::PULP7Z_OK | ffi::PULP7Z_PASSWORD_DECLINED)
+            if matches!(status, ffi::FORMAT7Z_OK | ffi::FORMAT7Z_PASSWORD_DECLINED)
                 && state_result.is_ok()
             {
                 opened.push(crate::DetectionCandidate {
@@ -683,13 +683,13 @@ impl ArchiveEngine {
         let mut input_callbacks = InputCallbacks::new(input);
         let mut state = ListState::new(visitor, context);
         let open_callbacks = state.open_callbacks();
-        let mut native_error = ffi::Pulp7zError::default();
+        let mut native_error = ffi::Format7zBridgeError::default();
         let status = {
             let runtime = self.runtime.lock().map_err(|_| {
                 ArchiveError::Internal("native provider mutex is poisoned".to_owned())
             })?;
             unsafe {
-                ffi::pulp7z_bridge_list(
+                ffi::format7z_bridge_list(
                     runtime.bridge(),
                     class_id.as_ptr(),
                     input_callbacks.raw(),
@@ -705,7 +705,7 @@ impl ArchiveEngine {
             return Err(error);
         }
         let state_report = state.finish()?;
-        if status != ffi::PULP7Z_OK {
+        if status != ffi::FORMAT7Z_OK {
             return Err(loader::native_status_error(
                 status,
                 &native_error,
@@ -745,13 +745,13 @@ impl ArchiveEngine {
         let mut input_callbacks = InputCallbacks::new(input);
         let mut state = ExtractState::new(sink, context, test_mode);
         let callbacks = state.callbacks();
-        let mut native_error = ffi::Pulp7zError::default();
+        let mut native_error = ffi::Format7zBridgeError::default();
         let status = {
             let runtime = self.runtime.lock().map_err(|_| {
                 ArchiveError::Internal("native provider mutex is poisoned".to_owned())
             })?;
             unsafe {
-                ffi::pulp7z_bridge_extract(
+                ffi::format7z_bridge_extract(
                     runtime.bridge(),
                     class_id.as_ptr(),
                     super::codec_threads(descriptor, context),
@@ -773,7 +773,7 @@ impl ArchiveEngine {
             return Err(error);
         }
         let state_report = state.finish()?;
-        if status != ffi::PULP7Z_OK {
+        if status != ffi::FORMAT7Z_OK {
             return Err(loader::native_status_error(
                 status,
                 &native_error,

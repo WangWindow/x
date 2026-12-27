@@ -3,7 +3,7 @@
 use std::ffi::{c_char, c_void};
 
 #[repr(C)]
-pub struct Pulp7zBridge {
+pub struct Format7zBridge {
     _private: [u8; 0],
 }
 
@@ -22,12 +22,12 @@ pub type GetMethodPropertyFn =
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct Pulp7zError {
+pub struct Format7zBridgeError {
     pub status: i32,
     pub message: [c_char; 512],
 }
 
-impl Default for Pulp7zError {
+impl Default for Format7zBridgeError {
     fn default() -> Self {
         Self {
             status: 0,
@@ -38,7 +38,7 @@ impl Default for Pulp7zError {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct Pulp7zFormatInfo {
+pub struct Format7zFormatInfo {
     pub index: u32,
     pub class_id: [u8; 16],
     pub has_class_id: u8,
@@ -62,11 +62,11 @@ pub struct Pulp7zFormatInfo {
 }
 
 pub type FormatCallback =
-    unsafe extern "C" fn(user: *mut c_void, info: *const Pulp7zFormatInfo) -> i32;
+    unsafe extern "C" fn(user: *mut c_void, info: *const Format7zFormatInfo) -> i32;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct Pulp7zMethodInfo {
+pub struct Format7zMethodInfo {
     pub index: u32,
     pub id: [u8; 16],
     pub has_id: u8,
@@ -84,11 +84,11 @@ pub struct Pulp7zMethodInfo {
 }
 
 pub type MethodCallback =
-    unsafe extern "C" fn(user: *mut c_void, info: *const Pulp7zMethodInfo) -> i32;
+    unsafe extern "C" fn(user: *mut c_void, info: *const Format7zMethodInfo) -> i32;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct Pulp7zEntryInfo {
+pub struct Format7zEntryInfo {
     pub index: u32,
     pub path: *const c_char,
     pub path_len: u32,
@@ -114,7 +114,7 @@ pub struct Pulp7zEntryInfo {
 }
 
 pub type EntryCallback =
-    unsafe extern "C" fn(user: *mut c_void, info: *const Pulp7zEntryInfo) -> i32;
+    unsafe extern "C" fn(user: *mut c_void, info: *const Format7zEntryInfo) -> i32;
 
 pub type ReadCallback =
     unsafe extern "C" fn(user: *mut c_void, data: *mut u8, size: u32, processed: *mut u32) -> i32;
@@ -125,7 +125,7 @@ pub type WriteCallback =
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct Pulp7zInputCallbacks {
+pub struct Format7zInputCallbacks {
     pub user: *mut c_void,
     pub read: Option<ReadCallback>,
     pub seek: Option<SeekCallback>,
@@ -133,7 +133,7 @@ pub struct Pulp7zInputCallbacks {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct Pulp7zOutputCallbacks {
+pub struct Format7zOutputCallbacks {
     pub user: *mut c_void,
     pub write: Option<WriteCallback>,
     pub seek: Option<SeekCallback>,
@@ -154,7 +154,7 @@ pub type VolumeCloseCallback = unsafe extern "C" fn(user: *mut c_void);
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct Pulp7zVolumeCallbacks {
+pub struct Format7zVolumeCallbacks {
     pub user: *mut c_void,
     pub read: Option<ReadCallback>,
     pub seek: Option<SeekCallback>,
@@ -165,12 +165,12 @@ pub type OpenVolumeCallback = unsafe extern "C" fn(
     user: *mut c_void,
     name: *const c_char,
     name_len: u32,
-    callbacks: *mut Pulp7zVolumeCallbacks,
+    callbacks: *mut Format7zVolumeCallbacks,
 ) -> i32;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct Pulp7zOpenCallbacks {
+pub struct Format7zOpenCallbacks {
     pub user: *mut c_void,
     pub progress: Option<ProgressCallback>,
     pub password: Option<PasswordCallback>,
@@ -181,7 +181,7 @@ pub struct Pulp7zOpenCallbacks {
 
 pub type ExtractBeginCallback = unsafe extern "C" fn(
     user: *mut c_void,
-    info: *const Pulp7zEntryInfo,
+    info: *const Format7zEntryInfo,
     ask_mode: u32,
     decision: *mut u32,
 ) -> i32;
@@ -189,14 +189,14 @@ pub type ExtractWriteCallback =
     unsafe extern "C" fn(user: *mut c_void, data: *const u8, size: u32, processed: *mut u32) -> i32;
 pub type ExtractFinishCallback = unsafe extern "C" fn(
     user: *mut c_void,
-    info: *const Pulp7zEntryInfo,
+    info: *const Format7zEntryInfo,
     operation_result: i32,
     bytes: u64,
 ) -> i32;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct Pulp7zExtractCallbacks {
+pub struct Format7zExtractCallbacks {
     pub user: *mut c_void,
     pub progress: Option<ProgressCallback>,
     pub password: Option<PasswordCallback>,
@@ -209,7 +209,7 @@ pub struct Pulp7zExtractCallbacks {
 }
 
 pub type SourceEntryCallback =
-    unsafe extern "C" fn(user: *mut c_void, index: u32, info: *mut Pulp7zEntryInfo) -> i32;
+    unsafe extern "C" fn(user: *mut c_void, index: u32, info: *mut Format7zEntryInfo) -> i32;
 pub type SourceReadCallback = unsafe extern "C" fn(
     user: *mut c_void,
     index: u32,
@@ -220,7 +220,7 @@ pub type SourceReadCallback = unsafe extern "C" fn(
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct Pulp7zSourceCallbacks {
+pub struct Format7zSourceCallbacks {
     pub user: *mut c_void,
     pub count: u32,
     pub entry: Option<SourceEntryCallback>,
@@ -231,14 +231,14 @@ pub struct Pulp7zSourceCallbacks {
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-pub struct Pulp7zThreads {
+pub struct Format7zThreads {
     pub count: u32,
     pub memory_bytes: u64,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct Pulp7zUpdateOptions {
+pub struct Format7zUpdateOptions {
     pub method: *const c_char,
     pub method_len: u32,
     pub level: i32,
@@ -246,14 +246,14 @@ pub struct Pulp7zUpdateOptions {
     pub header_encryption: i32,
 }
 
-pub const PULP7Z_OK: i32 = 0;
-pub const PULP7Z_INVALID_ARGUMENT: i32 = -1;
-pub const PULP7Z_CALLBACK_ERROR: i32 = -2;
-pub const PULP7Z_PASSWORD_DECLINED: i32 = -3;
-pub const PULP7Z_NATIVE_ERROR: i32 = -4;
-pub const PULP7Z_STREAM_UNAVAILABLE: i32 = -5;
+pub const FORMAT7Z_OK: i32 = 0;
+pub const FORMAT7Z_INVALID_ARGUMENT: i32 = -1;
+pub const FORMAT7Z_CALLBACK_ERROR: i32 = -2;
+pub const FORMAT7Z_PASSWORD_DECLINED: i32 = -3;
+pub const FORMAT7Z_NATIVE_ERROR: i32 = -4;
+pub const FORMAT7Z_STREAM_UNAVAILABLE: i32 = -5;
 
-#[link(name = "pulp_7z_sdk", kind = "static", modifiers = "+whole-archive")]
+#[link(name = "format7z_sdk", kind = "static", modifiers = "+whole-archive")]
 unsafe extern "C" {
     pub fn CreateObject(
         class_id: *const c_void,
@@ -268,81 +268,81 @@ unsafe extern "C" {
 }
 
 unsafe extern "C" {
-    pub fn pulp7z_bridge_create(
+    pub fn format7z_bridge_create(
         create_object: CreateObjectFn,
         get_number_of_formats: GetNumberOfFormatsFn,
         get_handler_property: GetHandlerPropertyFn,
         get_handler_property2: GetHandlerProperty2Fn,
         get_number_of_methods: GetNumberOfMethodsFn,
         get_method_property: GetMethodPropertyFn,
-        out_bridge: *mut *mut Pulp7zBridge,
-        out_error: *mut Pulp7zError,
+        out_bridge: *mut *mut Format7zBridge,
+        out_error: *mut Format7zBridgeError,
     ) -> i32;
 
-    pub fn pulp7z_bridge_destroy(bridge: *mut Pulp7zBridge);
+    pub fn format7z_bridge_destroy(bridge: *mut Format7zBridge);
 
-    pub fn pulp7z_bridge_enumerate_formats(
-        bridge: *mut Pulp7zBridge,
+    pub fn format7z_bridge_enumerate_formats(
+        bridge: *mut Format7zBridge,
         callback: FormatCallback,
         user: *mut c_void,
-        out_error: *mut Pulp7zError,
+        out_error: *mut Format7zBridgeError,
     ) -> i32;
 
-    pub fn pulp7z_bridge_enumerate_methods(
-        bridge: *mut Pulp7zBridge,
+    pub fn format7z_bridge_enumerate_methods(
+        bridge: *mut Format7zBridge,
         callback: MethodCallback,
         user: *mut c_void,
-        out_error: *mut Pulp7zError,
+        out_error: *mut Format7zBridgeError,
     ) -> i32;
 
-    pub fn pulp7z_bridge_list(
-        bridge: *mut Pulp7zBridge,
+    pub fn format7z_bridge_list(
+        bridge: *mut Format7zBridge,
         class_id: *const u8,
-        input: *const Pulp7zInputCallbacks,
-        open_callbacks: *const Pulp7zOpenCallbacks,
+        input: *const Format7zInputCallbacks,
+        open_callbacks: *const Format7zOpenCallbacks,
         callback: EntryCallback,
         user: *mut c_void,
-        out_error: *mut Pulp7zError,
+        out_error: *mut Format7zBridgeError,
     ) -> i32;
 
-    pub fn pulp7z_bridge_probe(
-        bridge: *mut Pulp7zBridge,
+    pub fn format7z_bridge_probe(
+        bridge: *mut Format7zBridge,
         class_id: *const u8,
-        input: *const Pulp7zInputCallbacks,
-        open_callbacks: *const Pulp7zOpenCallbacks,
-        out_error: *mut Pulp7zError,
+        input: *const Format7zInputCallbacks,
+        open_callbacks: *const Format7zOpenCallbacks,
+        out_error: *mut Format7zBridgeError,
     ) -> i32;
 
-    pub fn pulp7z_bridge_copy_entry(
-        bridge: *mut Pulp7zBridge,
+    pub fn format7z_bridge_copy_entry(
+        bridge: *mut Format7zBridge,
         class_id: *const u8,
-        threads: Pulp7zThreads,
-        input: *const Pulp7zInputCallbacks,
-        open_callbacks: *const Pulp7zOpenCallbacks,
+        threads: Format7zThreads,
+        input: *const Format7zInputCallbacks,
+        open_callbacks: *const Format7zOpenCallbacks,
         index: u32,
-        output: *const Pulp7zOutputCallbacks,
-        out_error: *mut Pulp7zError,
+        output: *const Format7zOutputCallbacks,
+        out_error: *mut Format7zBridgeError,
     ) -> i32;
 
-    pub fn pulp7z_bridge_extract(
-        bridge: *mut Pulp7zBridge,
+    pub fn format7z_bridge_extract(
+        bridge: *mut Format7zBridge,
         class_id: *const u8,
-        threads: Pulp7zThreads,
-        input: *const Pulp7zInputCallbacks,
+        threads: Format7zThreads,
+        input: *const Format7zInputCallbacks,
         indices: *const u32,
         index_count: u32,
         test_mode: i32,
-        callbacks: *const Pulp7zExtractCallbacks,
-        out_error: *mut Pulp7zError,
+        callbacks: *const Format7zExtractCallbacks,
+        out_error: *mut Format7zBridgeError,
     ) -> i32;
 
-    pub fn pulp7z_bridge_update(
-        bridge: *mut Pulp7zBridge,
+    pub fn format7z_bridge_update(
+        bridge: *mut Format7zBridge,
         class_id: *const u8,
-        threads: Pulp7zThreads,
-        output: *const Pulp7zOutputCallbacks,
-        source: *const Pulp7zSourceCallbacks,
-        options: *const Pulp7zUpdateOptions,
-        out_error: *mut Pulp7zError,
+        threads: Format7zThreads,
+        output: *const Format7zOutputCallbacks,
+        source: *const Format7zSourceCallbacks,
+        options: *const Format7zUpdateOptions,
+        out_error: *mut Format7zBridgeError,
     ) -> i32;
 }

@@ -23,8 +23,24 @@ cargo build --release -p x-app
 target/release/x --help
 ```
 
-The executable links the archive provider statically. It runs without a
-system installation of 7-Zip.
+The executable statically links `format7z` from the local `crates/format7z`
+directory. It runs without a system installation of 7-Zip.
+
+## Developing format7z
+
+The library has its own [manifest](../crates/format7z/Cargo.toml) and
+[license](../crates/format7z/LICENSE). The root workspace uses a path
+dependency, so local library changes are available to `x` immediately.
+Building `x` uses the root profiles. Building the library separately uses
+its own profiles.
+
+Run the library tests separately from the workspace tests. To verify the
+package with the full SDK, run these commands from the repository root.
+
+```bash
+cargo test --manifest-path crates/format7z/Cargo.toml
+cargo package --manifest-path crates/format7z/Cargo.toml
+```
 
 ## Rust API
 

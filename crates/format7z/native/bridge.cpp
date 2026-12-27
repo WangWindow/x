@@ -14,13 +14,13 @@
 #include <string>
 #include <vector>
 
-struct Pulp7zBridge {
-    Pulp7zCreateObjectFn        create_object;
-    Pulp7zGetNumberOfFormatsFn  get_number_of_formats;
-    Pulp7zGetHandlerPropertyFn  get_handler_property;
-    Pulp7zGetHandlerProperty2Fn get_handler_property2;
-    Pulp7zGetNumberOfMethodsFn  get_number_of_methods;
-    Pulp7zGetMethodPropertyFn   get_method_property;
+struct Format7zBridge {
+    Format7zCreateObjectFn        create_object;
+    Format7zGetNumberOfFormatsFn  get_number_of_formats;
+    Format7zGetHandlerPropertyFn  get_handler_property;
+    Format7zGetHandlerProperty2Fn get_handler_property2;
+    Format7zGetNumberOfMethodsFn  get_number_of_methods;
+    Format7zGetMethodPropertyFn   get_method_property;
 };
 
 namespace {
@@ -29,14 +29,14 @@ constexpr UInt32 kAskExtract    = NArchive::NExtract::NAskMode::kExtract;
 constexpr UInt32 kDecisionSkip  = 0;
 constexpr UInt32 kDecisionWrite = 2;
 
-void clear_error(Pulp7zError* error) {
+void clear_error(Format7zBridgeError* error) {
     if (error != nullptr) {
-        error->status     = PULP7Z_OK;
+        error->status     = FORMAT7Z_OK;
         error->message[0] = '\0';
     }
 }
 
-int32_t set_error(Pulp7zError* error, int32_t status, const char* message) {
+int32_t set_error(Format7zBridgeError* error, int32_t status, const char* message) {
     if (error != nullptr) {
         error->status = status;
         std::strncpy(
@@ -46,7 +46,7 @@ int32_t set_error(Pulp7zError* error, int32_t status, const char* message) {
     return status;
 }
 
-int32_t set_hresult_error(Pulp7zError* error, HRESULT status, const char* message) {
+int32_t set_hresult_error(Format7zBridgeError* error, HRESULT status, const char* message) {
     return set_error(error, static_cast<int32_t>(status), message);
 }
 
@@ -244,29 +244,29 @@ bool prop_binary_guid(const PROPVARIANT& value, uint8_t result[16]) {
     return true;
 }
 
-HRESULT handler_property(const Pulp7zBridge* bridge,
-                         UInt32              index,
-                         PROPID              property_id,
-                         PROPVARIANT&        value) {
+HRESULT handler_property(const Format7zBridge* bridge,
+                         UInt32                index,
+                         PROPID                property_id,
+                         PROPVARIANT&          value) {
     value    = {};
     value.vt = VT_EMPTY;
     return bridge->get_handler_property2(index, property_id, &value);
 }
 
-HRESULT method_property(const Pulp7zBridge* bridge,
-                        UInt32              index,
-                        PROPID              property_id,
-                        PROPVARIANT&        value) {
+HRESULT method_property(const Format7zBridge* bridge,
+                        UInt32                index,
+                        PROPID                property_id,
+                        PROPVARIANT&          value) {
     value    = {};
     value.vt = VT_EMPTY;
     return bridge->get_method_property(index, property_id, &value);
 }
 
 struct EntryData {
-    Pulp7zEntryInfo info{};
-    std::string     path;
-    std::string     method;
-    std::string     link_target;
+    Format7zEntryInfo info{};
+    std::string       path;
+    std::string       method;
+    std::string       link_target;
 
     void sync() {
         info.path            = path.data();
@@ -430,7 +430,7 @@ HRESULT fill_entry(IInArchive* archive, UInt32 index, EntryData& entry) {
     return S_OK;
 }
 
-void copy_entry_info(const Pulp7zEntryInfo& source, EntryData& destination) {
+void copy_entry_info(const Format7zEntryInfo& source, EntryData& destination) {
     destination      = {};
     destination.info = source;
     if (source.path != nullptr) {
@@ -445,22 +445,22 @@ void copy_entry_info(const Pulp7zEntryInfo& source, EntryData& destination) {
     destination.sync();
 }
 
-class PulpInStream final : public IInStream, public CMyUnknownImp {
+class BridgeInStream final : public IInStream, public CMyUnknownImp {
     Z7_IFACES_IMP_UNK_1(IInStream)
     Z7_IFACE_COM7_IMP(ISequentialInStream)
 
 public:
-    PulpInStream(const Pulp7zInputCallbacks* callbacks, int32_t& callback_status)
+    BridgeInStream(const Format7zInputCallbacks* callbacks, int32_t& callback_status)
         : _callbacks(callbacks),
           _callback_status(callback_status) {
     }
 
 private:
-    const Pulp7zInputCallbacks* _callbacks;
-    int32_t&                    _callback_status;
+    const Format7zInputCallbacks* _callbacks;
+    int32_t&                      _callback_status;
 };
 
-Z7_COM7F_IMF(PulpInStream::Read(void* data, UInt32 size, UInt32* processed)) {
+Z7_COM7F_IMF(BridgeInStream::Read(void* data, UInt32 size, UInt32* processed)) {
     if (processed == nullptr || (_callbacks == nullptr && size != 0)) {
         return E_INVALIDARG;
     }
@@ -471,7 +471,7 @@ Z7_COM7F_IMF(PulpInStream::Read(void* data, UInt32 size, UInt32* processed)) {
     UInt32        actual = 0;
     const int32_t status =
         _callbacks->read(_callbacks->user, static_cast<uint8_t*>(data), size, &actual);
-    if (status != PULP7Z_OK) {
+    if (status != FORMAT7Z_OK) {
         _callback_status = status;
         return E_ABORT;
     }
@@ -479,42 +479,42 @@ Z7_COM7F_IMF(PulpInStream::Read(void* data, UInt32 size, UInt32* processed)) {
     return actual <= size ? S_OK : E_FAIL;
 }
 
-Z7_COM7F_IMF(PulpInStream::Seek(Int64 offset, UInt32 origin, UInt64* position)) {
+Z7_COM7F_IMF(BridgeInStream::Seek(Int64 offset, UInt32 origin, UInt64* position)) {
     if (_callbacks == nullptr || _callbacks->seek == nullptr) {
         return E_INVALIDARG;
     }
     UInt64        ignored_position = 0;
     const int32_t status           = _callbacks->seek(
         _callbacks->user, offset, origin, position == nullptr ? &ignored_position : position);
-    if (status != PULP7Z_OK) {
+    if (status != FORMAT7Z_OK) {
         _callback_status = status;
         return E_ABORT;
     }
     return S_OK;
 }
 
-class PulpVolumeStream final : public IInStream, public CMyUnknownImp {
+class BridgeVolumeStream final : public IInStream, public CMyUnknownImp {
     Z7_IFACES_IMP_UNK_1(IInStream)
     Z7_IFACE_COM7_IMP(ISequentialInStream)
 
 public:
-    PulpVolumeStream(Pulp7zVolumeCallbacks callbacks, int32_t& callback_status)
+    BridgeVolumeStream(Format7zVolumeCallbacks callbacks, int32_t& callback_status)
         : _callbacks(callbacks),
           _callback_status(callback_status) {
     }
 
-    ~PulpVolumeStream() {
+    ~BridgeVolumeStream() {
         if (_callbacks.close != nullptr && _callbacks.user != nullptr) {
             _callbacks.close(_callbacks.user);
         }
     }
 
 private:
-    Pulp7zVolumeCallbacks _callbacks;
-    int32_t&              _callback_status;
+    Format7zVolumeCallbacks _callbacks;
+    int32_t&                _callback_status;
 };
 
-Z7_COM7F_IMF(PulpVolumeStream::Read(void* data, UInt32 size, UInt32* processed)) {
+Z7_COM7F_IMF(BridgeVolumeStream::Read(void* data, UInt32 size, UInt32* processed)) {
     if (processed == nullptr || (_callbacks.read == nullptr && size != 0)) {
         return E_INVALIDARG;
     }
@@ -525,7 +525,7 @@ Z7_COM7F_IMF(PulpVolumeStream::Read(void* data, UInt32 size, UInt32* processed))
     UInt32        actual = 0;
     const int32_t status =
         _callbacks.read(_callbacks.user, static_cast<uint8_t*>(data), size, &actual);
-    if (status != PULP7Z_OK) {
+    if (status != FORMAT7Z_OK) {
         _callback_status = status;
         return E_ABORT;
     }
@@ -536,39 +536,39 @@ Z7_COM7F_IMF(PulpVolumeStream::Read(void* data, UInt32 size, UInt32* processed))
     return S_OK;
 }
 
-Z7_COM7F_IMF(PulpVolumeStream::Seek(Int64 offset, UInt32 origin, UInt64* position)) {
+Z7_COM7F_IMF(BridgeVolumeStream::Seek(Int64 offset, UInt32 origin, UInt64* position)) {
     if (_callbacks.seek == nullptr) {
         return E_NOTIMPL;
     }
     UInt64        ignored_position = 0;
     const int32_t status           = _callbacks.seek(
         _callbacks.user, offset, origin, position == nullptr ? &ignored_position : position);
-    if (status != PULP7Z_OK) {
+    if (status != FORMAT7Z_OK) {
         _callback_status = status;
         return E_ABORT;
     }
     return S_OK;
 }
 
-class PulpSourceInStream final : public ISequentialInStream, public CMyUnknownImp {
+class BridgeSourceInStream final : public ISequentialInStream, public CMyUnknownImp {
     Z7_IFACES_IMP_UNK_1(ISequentialInStream)
 
 public:
-    PulpSourceInStream(const Pulp7zSourceCallbacks* callbacks,
-                       UInt32                       index,
-                       int32_t&                     callback_status)
+    BridgeSourceInStream(const Format7zSourceCallbacks* callbacks,
+                         UInt32                         index,
+                         int32_t&                       callback_status)
         : _callbacks(callbacks),
           _index(index),
           _callback_status(callback_status) {
     }
 
 private:
-    const Pulp7zSourceCallbacks* _callbacks;
-    UInt32                       _index;
-    int32_t&                     _callback_status;
+    const Format7zSourceCallbacks* _callbacks;
+    UInt32                         _index;
+    int32_t&                       _callback_status;
 };
 
-Z7_COM7F_IMF(PulpSourceInStream::Read(void* data, UInt32 size, UInt32* processed)) {
+Z7_COM7F_IMF(BridgeSourceInStream::Read(void* data, UInt32 size, UInt32* processed)) {
     if (processed == nullptr || (_callbacks == nullptr && size != 0)) {
         return E_INVALIDARG;
     }
@@ -579,7 +579,7 @@ Z7_COM7F_IMF(PulpSourceInStream::Read(void* data, UInt32 size, UInt32* processed
     UInt32        actual = 0;
     const int32_t status =
         _callbacks->read(_callbacks->user, _index, static_cast<uint8_t*>(data), size, &actual);
-    if (status != PULP7Z_OK) {
+    if (status != FORMAT7Z_OK) {
         _callback_status = status;
         return E_ABORT;
     }
@@ -587,17 +587,17 @@ Z7_COM7F_IMF(PulpSourceInStream::Read(void* data, UInt32 size, UInt32* processed
     return actual <= size ? S_OK : E_FAIL;
 }
 
-class PulpOutputStream final : public IOutStream, public CMyUnknownImp {
+class BridgeOutputStream final : public IOutStream, public CMyUnknownImp {
     Z7_IFACES_IMP_UNK_1(IOutStream)
     Z7_IFACE_COM7_IMP(ISequentialOutStream)
 
 public:
-    PulpOutputStream(const Pulp7zOutputCallbacks* callbacks, int32_t& callback_status)
+    BridgeOutputStream(const Format7zOutputCallbacks* callbacks, int32_t& callback_status)
         : _callbacks(callbacks),
           _callback_status(callback_status) {
     }
 
-    PulpOutputStream(Pulp7zWriteCallback callback, void* user, int32_t& callback_status)
+    BridgeOutputStream(Format7zWriteCallback callback, void* user, int32_t& callback_status)
         : _callback_status(callback_status) {
         _owned_callbacks.user  = user;
         _owned_callbacks.write = callback;
@@ -610,13 +610,13 @@ public:
     }
 
 private:
-    const Pulp7zOutputCallbacks* _callbacks = nullptr;
-    Pulp7zOutputCallbacks        _owned_callbacks{};
-    int32_t&                     _callback_status;
-    UInt64                       _bytes = 0;
+    const Format7zOutputCallbacks* _callbacks = nullptr;
+    Format7zOutputCallbacks        _owned_callbacks{};
+    int32_t&                       _callback_status;
+    UInt64                         _bytes = 0;
 };
 
-Z7_COM7F_IMF(PulpOutputStream::Write(const void* data, UInt32 size, UInt32* processed)) {
+Z7_COM7F_IMF(BridgeOutputStream::Write(const void* data, UInt32 size, UInt32* processed)) {
     if (processed == nullptr || (_callbacks == nullptr && size != 0) ||
         (_callbacks != nullptr && _callbacks->write == nullptr && size != 0)) {
         return E_INVALIDARG;
@@ -628,7 +628,7 @@ Z7_COM7F_IMF(PulpOutputStream::Write(const void* data, UInt32 size, UInt32* proc
     UInt32        actual = 0;
     const int32_t status =
         _callbacks->write(_callbacks->user, static_cast<const uint8_t*>(data), size, &actual);
-    if (status != PULP7Z_OK) {
+    if (status != FORMAT7Z_OK) {
         _callback_status = status;
         return E_ABORT;
     }
@@ -643,46 +643,44 @@ Z7_COM7F_IMF(PulpOutputStream::Write(const void* data, UInt32 size, UInt32* proc
     return S_OK;
 }
 
-Z7_COM7F_IMF(PulpOutputStream::Seek(Int64 offset, UInt32 origin, UInt64* position)) {
+Z7_COM7F_IMF(BridgeOutputStream::Seek(Int64 offset, UInt32 origin, UInt64* position)) {
     if (_callbacks == nullptr || _callbacks->seek == nullptr) {
         return E_NOTIMPL;
     }
     UInt64        ignored_position = 0;
     const int32_t status           = _callbacks->seek(
         _callbacks->user, offset, origin, position == nullptr ? &ignored_position : position);
-    if (status != PULP7Z_OK) {
+    if (status != FORMAT7Z_OK) {
         _callback_status = status;
         return E_ABORT;
     }
     return S_OK;
 }
 
-Z7_COM7F_IMF(PulpOutputStream::SetSize(UInt64 /* size */)) {
+Z7_COM7F_IMF(BridgeOutputStream::SetSize(UInt64 /* size */)) {
     return E_NOTIMPL;
 }
 
-class PulpOpenCallback final : public IArchiveOpenCallback,
-                               public IArchiveOpenVolumeCallback,
-                               public ICryptoGetTextPassword,
-                               public CMyUnknownImp {
-    Z7_IFACES_IMP_UNK_3(
-        IArchiveOpenCallback, IArchiveOpenVolumeCallback, ICryptoGetTextPassword)
+class BridgeOpenCallback final : public IArchiveOpenCallback,
+                                 public IArchiveOpenVolumeCallback,
+                                 public ICryptoGetTextPassword,
+                                 public CMyUnknownImp {
+    Z7_IFACES_IMP_UNK_3(IArchiveOpenCallback, IArchiveOpenVolumeCallback, ICryptoGetTextPassword)
 
 public:
-    PulpOpenCallback(void*                  user,
-                     Pulp7zProgressCallback progress,
-                     Pulp7zPasswordCallback password,
-                     Pulp7zOpenVolumeCallback volume,
-                     const char*            archive_name,
-                     UInt32                 archive_name_len,
-                     int32_t&               callback_status)
+    BridgeOpenCallback(void*                      user,
+                       Format7zProgressCallback   progress,
+                       Format7zPasswordCallback   password,
+                       Format7zOpenVolumeCallback volume,
+                       const char*                archive_name,
+                       UInt32                     archive_name_len,
+                       int32_t&                   callback_status)
         : _user(user),
           _progress(progress),
           _password(password),
           _volume(volume),
-          _archive_name(utf8_to_wide(
-              archive_name == nullptr ? "" : archive_name,
-              archive_name == nullptr ? 0 : archive_name_len)),
+          _archive_name(utf8_to_wide(archive_name == nullptr ? "" : archive_name,
+                                     archive_name == nullptr ? 0 : archive_name_len)),
           _callback_status(callback_status) {
     }
 
@@ -691,25 +689,25 @@ public:
     }
 
 private:
-    void*                  _user;
-    Pulp7zProgressCallback _progress;
-    Pulp7zPasswordCallback _password;
-    Pulp7zOpenVolumeCallback _volume;
-    std::wstring            _archive_name;
-    int32_t&               _callback_status;
-    UInt64                 _total            = 0;
-    UInt32                 _password_attempt = 0;
+    void*                      _user;
+    Format7zProgressCallback   _progress;
+    Format7zPasswordCallback   _password;
+    Format7zOpenVolumeCallback _volume;
+    std::wstring               _archive_name;
+    int32_t&                   _callback_status;
+    UInt64                     _total            = 0;
+    UInt32                     _password_attempt = 0;
 };
 
-Z7_COM7F_IMF(PulpOpenCallback::GetProperty(PROPID propID, PROPVARIANT* value)) {
+Z7_COM7F_IMF(BridgeOpenCallback::GetProperty(PROPID propID, PROPVARIANT* value)) {
     if (value == nullptr) {
         return E_INVALIDARG;
     }
-    *value = {};
+    *value    = {};
     value->vt = VT_EMPTY;
     if (propID == kpidName && !_archive_name.empty()) {
-        value->bstrVal = SysAllocStringLen(
-            _archive_name.data(), static_cast<UINT>(_archive_name.size()));
+        value->bstrVal =
+            SysAllocStringLen(_archive_name.data(), static_cast<UINT>(_archive_name.size()));
         if (value->bstrVal == nullptr) {
             return E_OUTOFMEMORY;
         }
@@ -718,7 +716,7 @@ Z7_COM7F_IMF(PulpOpenCallback::GetProperty(PROPID propID, PROPVARIANT* value)) {
     return S_OK;
 }
 
-Z7_COM7F_IMF(PulpOpenCallback::GetStream(const wchar_t* name, IInStream** in_stream)) {
+Z7_COM7F_IMF(BridgeOpenCallback::GetStream(const wchar_t* name, IInStream** in_stream)) {
     if (in_stream == nullptr) {
         return E_INVALIDARG;
     }
@@ -726,14 +724,14 @@ Z7_COM7F_IMF(PulpOpenCallback::GetStream(const wchar_t* name, IInStream** in_str
     if (_volume == nullptr || name == nullptr) {
         return S_FALSE;
     }
-    const std::string requested_name = wide_to_utf8(name);
-    Pulp7zVolumeCallbacks callbacks{};
-    const int32_t status = _volume(
+    const std::string       requested_name = wide_to_utf8(name);
+    Format7zVolumeCallbacks callbacks{};
+    const int32_t           status = _volume(
         _user, requested_name.data(), static_cast<UInt32>(requested_name.size()), &callbacks);
-    if (status == PULP7Z_STREAM_UNAVAILABLE) {
+    if (status == FORMAT7Z_STREAM_UNAVAILABLE) {
         return S_FALSE;
     }
-    if (status != PULP7Z_OK) {
+    if (status != FORMAT7Z_OK) {
         _callback_status = status;
         return E_ABORT;
     }
@@ -741,10 +739,10 @@ Z7_COM7F_IMF(PulpOpenCallback::GetStream(const wchar_t* name, IInStream** in_str
         if (callbacks.close != nullptr && callbacks.user != nullptr) {
             callbacks.close(callbacks.user);
         }
-        _callback_status = PULP7Z_CALLBACK_ERROR;
+        _callback_status = FORMAT7Z_CALLBACK_ERROR;
         return E_ABORT;
     }
-    auto* stream = new PulpVolumeStream(callbacks, _callback_status);
+    auto* stream = new BridgeVolumeStream(callbacks, _callback_status);
     // COM out-parameters transfer one owned reference to the caller.  The
     // 7-Zip SDK stores this pointer in CMyComPtr, so establish that reference
     // before detaching it from the temporary smart pointer.
@@ -753,45 +751,45 @@ Z7_COM7F_IMF(PulpOpenCallback::GetStream(const wchar_t* name, IInStream** in_str
     return S_OK;
 }
 
-Z7_COM7F_IMF(PulpOpenCallback::SetTotal(const UInt64* files, const UInt64* bytes)) {
+Z7_COM7F_IMF(BridgeOpenCallback::SetTotal(const UInt64* files, const UInt64* bytes)) {
     (void)files;
     _total = bytes == nullptr ? 0 : *bytes;
     if (_progress == nullptr) {
         return S_OK;
     }
     const int32_t status = _progress(_user, _total, 0, 0);
-    if (status != PULP7Z_OK) {
+    if (status != FORMAT7Z_OK) {
         _callback_status = status;
         return E_ABORT;
     }
     return S_OK;
 }
 
-Z7_COM7F_IMF(PulpOpenCallback::SetCompleted(const UInt64* files, const UInt64* bytes)) {
+Z7_COM7F_IMF(BridgeOpenCallback::SetCompleted(const UInt64* files, const UInt64* bytes)) {
     (void)files;
     if (_progress == nullptr) {
         return S_OK;
     }
     const int32_t status = _progress(_user, _total, bytes == nullptr ? 0 : *bytes, 0);
-    if (status != PULP7Z_OK) {
+    if (status != FORMAT7Z_OK) {
         _callback_status = status;
         return E_ABORT;
     }
     return S_OK;
 }
 
-static HRESULT fill_password(Pulp7zPasswordCallback password_callback,
-                             const void*            user,
-                             UInt32                 reason,
-                             UInt32&                attempt,
-                             int32_t&               callback_status,
-                             BSTR*                  password) {
+static HRESULT fill_password(Format7zPasswordCallback password_callback,
+                             const void*              user,
+                             UInt32                   reason,
+                             UInt32&                  attempt,
+                             int32_t&                 callback_status,
+                             BSTR*                    password) {
     if (password == nullptr) {
         return E_INVALIDARG;
     }
     *password = nullptr;
     if (password_callback == nullptr) {
-        callback_status = PULP7Z_PASSWORD_DECLINED;
+        callback_status = FORMAT7Z_PASSWORD_DECLINED;
         return E_ABORT;
     }
     ++attempt;
@@ -803,16 +801,16 @@ static HRESULT fill_password(Pulp7zPasswordCallback password_callback,
                                                     buffer.data(),
                                                     static_cast<UInt32>(buffer.size()),
                                                     &length);
-    if (status != PULP7Z_OK) {
+    if (status != FORMAT7Z_OK) {
         callback_status = status;
         return E_ABORT;
     }
     if (length == 0) {
-        callback_status = PULP7Z_PASSWORD_DECLINED;
+        callback_status = FORMAT7Z_PASSWORD_DECLINED;
         return E_ABORT;
     }
     if (length > buffer.size()) {
-        callback_status = PULP7Z_CALLBACK_ERROR;
+        callback_status = FORMAT7Z_CALLBACK_ERROR;
         return E_FAIL;
     }
     const std::wstring wide = utf8_to_wide(reinterpret_cast<const char*>(buffer.data()), length);
@@ -821,20 +819,20 @@ static HRESULT fill_password(Pulp7zPasswordCallback password_callback,
     return *password == nullptr ? E_OUTOFMEMORY : S_OK;
 }
 
-Z7_COM7F_IMF(PulpOpenCallback::CryptoGetTextPassword(BSTR* password)) {
+Z7_COM7F_IMF(BridgeOpenCallback::CryptoGetTextPassword(BSTR* password)) {
     return fill_password(_password, _user, 0, _password_attempt, _callback_status, password);
 }
 
-class PulpExtractCallback final : public IArchiveExtractCallback,
-                                  public ICryptoGetTextPassword,
-                                  public CMyUnknownImp {
+class BridgeExtractCallback final : public IArchiveExtractCallback,
+                                    public ICryptoGetTextPassword,
+                                    public CMyUnknownImp {
     Z7_IFACES_IMP_UNK_2(IArchiveExtractCallback, ICryptoGetTextPassword)
     Z7_IFACE_COM7_IMP(IProgress)
 
 public:
-    PulpExtractCallback(IInArchive*                   archive,
-                        const Pulp7zExtractCallbacks* callbacks,
-                        int32_t&                      callback_status)
+    BridgeExtractCallback(IInArchive*                     archive,
+                          const Format7zExtractCallbacks* callbacks,
+                          int32_t&                        callback_status)
         : _archive(archive),
           _callbacks(callbacks),
           _callback_status(callback_status) {
@@ -842,46 +840,46 @@ public:
 
 private:
     IInArchive*                     _archive;
-    const Pulp7zExtractCallbacks*   _callbacks;
+    const Format7zExtractCallbacks* _callbacks;
     int32_t&                        _callback_status;
     EntryData                       _current;
     bool                            _active      = false;
     UInt32                          _decision    = kDecisionSkip;
-    PulpOutputStream*               _output_spec = nullptr;
+    BridgeOutputStream*             _output_spec = nullptr;
     CMyComPtr<ISequentialOutStream> _output;
     UInt32                          _password_attempt = 0;
     UInt64                          _total            = 0;
 };
 
-Z7_COM7F_IMF(PulpExtractCallback::SetTotal(UInt64 total)) {
+Z7_COM7F_IMF(BridgeExtractCallback::SetTotal(UInt64 total)) {
     _total = total;
     if (_callbacks == nullptr || _callbacks->progress == nullptr) {
         return S_OK;
     }
     const int32_t status = _callbacks->progress(_callbacks->user, total, 0, 1);
-    if (status != PULP7Z_OK) {
+    if (status != FORMAT7Z_OK) {
         _callback_status = status;
         return E_ABORT;
     }
     return S_OK;
 }
 
-Z7_COM7F_IMF(PulpExtractCallback::SetCompleted(const UInt64* complete_value)) {
+Z7_COM7F_IMF(BridgeExtractCallback::SetCompleted(const UInt64* complete_value)) {
     if (_callbacks == nullptr || _callbacks->progress == nullptr) {
         return S_OK;
     }
     const int32_t status = _callbacks->progress(
         _callbacks->user, _total, complete_value == nullptr ? 0 : *complete_value, 1);
-    if (status != PULP7Z_OK) {
+    if (status != FORMAT7Z_OK) {
         _callback_status = status;
         return E_ABORT;
     }
     return S_OK;
 }
 
-Z7_COM7F_IMF(PulpExtractCallback::GetStream(UInt32                 index,
-                                            ISequentialOutStream** out_stream,
-                                            Int32                  ask_extract_mode)) {
+Z7_COM7F_IMF(BridgeExtractCallback::GetStream(UInt32                 index,
+                                              ISequentialOutStream** out_stream,
+                                              Int32                  ask_extract_mode)) {
     if (out_stream == nullptr || _callbacks == nullptr || _callbacks->begin == nullptr) {
         return E_INVALIDARG;
     }
@@ -898,20 +896,21 @@ Z7_COM7F_IMF(PulpExtractCallback::GetStream(UInt32                 index,
     UInt32        decision = kDecisionSkip;
     const int32_t status   = _callbacks->begin(
         _callbacks->user, &_current.info, static_cast<UInt32>(ask_extract_mode), &decision);
-    if (status != PULP7Z_OK) {
+    if (status != FORMAT7Z_OK) {
         _callback_status = status;
         return E_ABORT;
     }
     if (decision > kDecisionWrite) {
-        _callback_status = PULP7Z_CALLBACK_ERROR;
+        _callback_status = FORMAT7Z_CALLBACK_ERROR;
         return E_INVALIDARG;
     }
     _decision = decision;
     _active   = true;
 
     if (ask_extract_mode == static_cast<Int32>(kAskExtract) && decision == kDecisionWrite) {
-        auto* stream = new PulpOutputStream(_callbacks->write, _callbacks->user, _callback_status);
-        _output      = stream;
+        auto* stream =
+            new BridgeOutputStream(_callbacks->write, _callbacks->user, _callback_status);
+        _output = stream;
         static_cast<ISequentialOutStream*>(stream)->AddRef();
         _output_spec = stream;
         *out_stream  = stream;
@@ -919,12 +918,12 @@ Z7_COM7F_IMF(PulpExtractCallback::GetStream(UInt32                 index,
     return S_OK;
 }
 
-Z7_COM7F_IMF(PulpExtractCallback::PrepareOperation(Int32 ask_extract_mode)) {
+Z7_COM7F_IMF(BridgeExtractCallback::PrepareOperation(Int32 ask_extract_mode)) {
     (void)ask_extract_mode;
     return S_OK;
 }
 
-Z7_COM7F_IMF(PulpExtractCallback::SetOperationResult(Int32 operation_result)) {
+Z7_COM7F_IMF(BridgeExtractCallback::SetOperationResult(Int32 operation_result)) {
     if (!_active) {
         return S_OK;
     }
@@ -939,14 +938,14 @@ Z7_COM7F_IMF(PulpExtractCallback::SetOperationResult(Int32 operation_result)) {
         _callbacks->finish(_callbacks->user, &_current.info, operation_result, bytes);
     _output.Release();
     _output_spec = nullptr;
-    if (status != PULP7Z_OK) {
+    if (status != FORMAT7Z_OK) {
         _callback_status = status;
         return E_ABORT;
     }
     return S_OK;
 }
 
-Z7_COM7F_IMF(PulpExtractCallback::CryptoGetTextPassword(BSTR* password)) {
+Z7_COM7F_IMF(BridgeExtractCallback::CryptoGetTextPassword(BSTR* password)) {
     if (_callbacks == nullptr) {
         return E_INVALIDARG;
     }
@@ -954,9 +953,9 @@ Z7_COM7F_IMF(PulpExtractCallback::CryptoGetTextPassword(BSTR* password)) {
         _callbacks->password, _callbacks->user, 1, _password_attempt, _callback_status, password);
 }
 
-class PulpListCallback {
+class BridgeListCallback {
 public:
-    PulpListCallback(Pulp7zEntryCallback callback, void* user, int32_t& callback_status)
+    BridgeListCallback(Format7zEntryCallback callback, void* user, int32_t& callback_status)
         : _callback(callback),
           _user(user),
           _callback_status(callback_status) {
@@ -964,11 +963,11 @@ public:
 
     bool visit(const EntryData& entry) {
         if (_callback == nullptr) {
-            _callback_status = PULP7Z_INVALID_ARGUMENT;
+            _callback_status = FORMAT7Z_INVALID_ARGUMENT;
             return false;
         }
         const int32_t status = _callback(_user, &entry.info);
-        if (status != PULP7Z_OK) {
+        if (status != FORMAT7Z_OK) {
             _callback_status = status;
             return false;
         }
@@ -976,19 +975,19 @@ public:
     }
 
 private:
-    Pulp7zEntryCallback _callback;
-    void*               _user;
-    int32_t&            _callback_status;
+    Format7zEntryCallback _callback;
+    void*                 _user;
+    int32_t&              _callback_status;
 };
 
-class PulpUpdateCallback final : public IArchiveUpdateCallback,
-                                 public ICryptoGetTextPassword2,
-                                 public CMyUnknownImp {
+class BridgeUpdateCallback final : public IArchiveUpdateCallback,
+                                   public ICryptoGetTextPassword2,
+                                   public CMyUnknownImp {
     Z7_IFACES_IMP_UNK_2(IArchiveUpdateCallback, ICryptoGetTextPassword2)
     Z7_IFACE_COM7_IMP(IProgress)
 
 public:
-    PulpUpdateCallback(const Pulp7zSourceCallbacks* source, int32_t& callback_status)
+    BridgeUpdateCallback(const Format7zSourceCallbacks* source, int32_t& callback_status)
         : _source(source),
           _callback_status(callback_status) {
     }
@@ -998,24 +997,24 @@ public:
     }
 
 private:
-    const Pulp7zSourceCallbacks* _source;
-    int32_t&                     _callback_status;
-    UInt64                       _total            = 0;
-    UInt32                       _password_attempt = 0;
-    const char*                  _stage            = "before update callback";
+    const Format7zSourceCallbacks* _source;
+    int32_t&                       _callback_status;
+    UInt64                         _total            = 0;
+    UInt32                         _password_attempt = 0;
+    const char*                    _stage            = "before update callback";
 };
 
-bool get_source_entry(const Pulp7zSourceCallbacks* source,
-                      UInt32                       index,
-                      EntryData&                   entry,
-                      int32_t&                     callback_status) {
+bool get_source_entry(const Format7zSourceCallbacks* source,
+                      UInt32                         index,
+                      EntryData&                     entry,
+                      int32_t&                       callback_status) {
     if (source == nullptr || source->entry == nullptr || index >= source->count) {
-        callback_status = PULP7Z_INVALID_ARGUMENT;
+        callback_status = FORMAT7Z_INVALID_ARGUMENT;
         return false;
     }
-    Pulp7zEntryInfo info{};
-    const int32_t   status = source->entry(source->user, index, &info);
-    if (status != PULP7Z_OK) {
+    Format7zEntryInfo info{};
+    const int32_t     status = source->entry(source->user, index, &info);
+    if (status != FORMAT7Z_OK) {
         callback_status = status;
         return false;
     }
@@ -1024,39 +1023,39 @@ bool get_source_entry(const Pulp7zSourceCallbacks* source,
     return true;
 }
 
-Z7_COM7F_IMF(PulpUpdateCallback::SetTotal(UInt64 total)) {
+Z7_COM7F_IMF(BridgeUpdateCallback::SetTotal(UInt64 total)) {
     _stage = "SetTotal";
     _total = total;
     if (_source == nullptr || _source->progress == nullptr) {
         return S_OK;
     }
     const int32_t status = _source->progress(_source->user, total, 0, 2);
-    if (status != PULP7Z_OK) {
+    if (status != FORMAT7Z_OK) {
         _callback_status = status;
         return E_ABORT;
     }
     return S_OK;
 }
 
-Z7_COM7F_IMF(PulpUpdateCallback::SetCompleted(const UInt64* complete_value)) {
+Z7_COM7F_IMF(BridgeUpdateCallback::SetCompleted(const UInt64* complete_value)) {
     _stage = "SetCompleted";
     if (_source == nullptr || _source->progress == nullptr) {
         return S_OK;
     }
     const int32_t status = _source->progress(
         _source->user, _total, complete_value == nullptr ? 0 : *complete_value, 2);
-    if (status != PULP7Z_OK) {
+    if (status != FORMAT7Z_OK) {
         _callback_status = status;
         return E_ABORT;
     }
     return S_OK;
 }
 
-Z7_COM7F_IMF(PulpUpdateCallback::GetUpdateItemInfo(
+Z7_COM7F_IMF(BridgeUpdateCallback::GetUpdateItemInfo(
     UInt32 index, Int32* new_data, Int32* new_properties, UInt32* index_in_archive)) {
     _stage = "GetUpdateItemInfo";
     if (_source == nullptr || index >= _source->count) {
-        _callback_status = PULP7Z_INVALID_ARGUMENT;
+        _callback_status = FORMAT7Z_INVALID_ARGUMENT;
         return E_INVALIDARG;
     }
     if (new_data != nullptr) {
@@ -1100,9 +1099,9 @@ HRESULT set_string_property(PROPVARIANT* value, const std::string& text) {
     return S_OK;
 }
 
-Z7_COM7F_IMF(PulpUpdateCallback::GetProperty(UInt32       index,
-                                             PROPID       property_id,
-                                             PROPVARIANT* value)) {
+Z7_COM7F_IMF(BridgeUpdateCallback::GetProperty(UInt32       index,
+                                               PROPID       property_id,
+                                               PROPVARIANT* value)) {
     _stage = "GetProperty";
     if (value == nullptr) {
         return E_INVALIDARG;
@@ -1159,7 +1158,7 @@ Z7_COM7F_IMF(PulpUpdateCallback::GetProperty(UInt32       index,
     }
 }
 
-Z7_COM7F_IMF(PulpUpdateCallback::GetStream(UInt32 index, ISequentialInStream** in_stream)) {
+Z7_COM7F_IMF(BridgeUpdateCallback::GetStream(UInt32 index, ISequentialInStream** in_stream)) {
     _stage = "GetStream";
     if (in_stream == nullptr || _source == nullptr || _source->read == nullptr) {
         return E_INVALIDARG;
@@ -1172,13 +1171,13 @@ Z7_COM7F_IMF(PulpUpdateCallback::GetStream(UInt32 index, ISequentialInStream** i
     if (entry.info.is_dir) {
         return S_OK;
     }
-    auto* stream = new PulpSourceInStream(_source, index, _callback_status);
+    auto* stream = new BridgeSourceInStream(_source, index, _callback_status);
     static_cast<ISequentialInStream*>(stream)->AddRef();
     *in_stream = stream;
     return S_OK;
 }
 
-Z7_COM7F_IMF(PulpUpdateCallback::SetOperationResult(Int32 operation_result)) {
+Z7_COM7F_IMF(BridgeUpdateCallback::SetOperationResult(Int32 operation_result)) {
     _stage = "SetOperationResult";
     if (operation_result != NArchive::NUpdate::NOperationResult::kOK) {
         _callback_status = operation_result;
@@ -1187,8 +1186,8 @@ Z7_COM7F_IMF(PulpUpdateCallback::SetOperationResult(Int32 operation_result)) {
     return S_OK;
 }
 
-Z7_COM7F_IMF(PulpUpdateCallback::CryptoGetTextPassword2(Int32* password_is_defined,
-                                                        BSTR*  password)) {
+Z7_COM7F_IMF(BridgeUpdateCallback::CryptoGetTextPassword2(Int32* password_is_defined,
+                                                          BSTR*  password)) {
     _stage = "CryptoGetTextPassword2";
     if (password_is_defined == nullptr || password == nullptr || _source == nullptr) {
         return E_INVALIDARG;
@@ -1201,38 +1200,38 @@ Z7_COM7F_IMF(PulpUpdateCallback::CryptoGetTextPassword2(Int32* password_is_defin
         *password_is_defined = 1;
         return S_OK;
     }
-    if (_callback_status == PULP7Z_PASSWORD_DECLINED) {
-        _callback_status = PULP7Z_OK;
+    if (_callback_status == FORMAT7Z_PASSWORD_DECLINED) {
+        _callback_status = FORMAT7Z_OK;
         return S_OK;
     }
     return E_ABORT;
 }
 
-static HRESULT read_handler_prop(const Pulp7zBridge* bridge,
-                                 UInt32              index,
-                                 PROPID              property_id,
-                                 PROPVARIANT&        value) {
+static HRESULT read_handler_prop(const Format7zBridge* bridge,
+                                 UInt32                index,
+                                 PROPID                property_id,
+                                 PROPVARIANT&          value) {
     return handler_property(bridge, index, property_id, value);
 }
 
-static HRESULT read_method_prop(const Pulp7zBridge* bridge,
-                                UInt32              index,
-                                PROPID              property_id,
-                                PROPVARIANT&        value) {
+static HRESULT read_method_prop(const Format7zBridge* bridge,
+                                UInt32                index,
+                                PROPID                property_id,
+                                PROPVARIANT&          value) {
     return method_property(bridge, index, property_id, value);
 }
 
-static int32_t enumerate_formats_impl(const Pulp7zBridge*  bridge,
-                                      Pulp7zFormatCallback callback,
-                                      void*                user,
-                                      Pulp7zError*         error) {
+static int32_t enumerate_formats_impl(const Format7zBridge*  bridge,
+                                      Format7zFormatCallback callback,
+                                      void*                  user,
+                                      Format7zBridgeError*   error) {
     UInt32  count  = 0;
     HRESULT result = bridge->get_number_of_formats(&count);
     if (failed(result)) {
         return set_hresult_error(error, result, "GetNumberOfFormats failed");
     }
     for (UInt32 index = 0; index < count; ++index) {
-        Pulp7zFormatInfo info{};
+        Format7zFormatInfo info{};
         info.index = index;
         std::string          name;
         std::string          extension;
@@ -1354,24 +1353,24 @@ static int32_t enumerate_formats_impl(const Pulp7zBridge*  bridge,
         info.multi_signature_len = static_cast<UInt32>(multi_signature.size());
 
         const int32_t callback_status = callback(user, &info);
-        if (callback_status != PULP7Z_OK) {
+        if (callback_status != FORMAT7Z_OK) {
             return set_error(error, callback_status, "format callback failed");
         }
     }
-    return PULP7Z_OK;
+    return FORMAT7Z_OK;
 }
 
-static int32_t enumerate_methods_impl(const Pulp7zBridge*  bridge,
-                                      Pulp7zMethodCallback callback,
-                                      void*                user,
-                                      Pulp7zError*         error) {
+static int32_t enumerate_methods_impl(const Format7zBridge*  bridge,
+                                      Format7zMethodCallback callback,
+                                      void*                  user,
+                                      Format7zBridgeError*   error) {
     UInt32  count  = 0;
     HRESULT result = bridge->get_number_of_methods(&count);
     if (failed(result)) {
         return set_hresult_error(error, result, "GetNumberOfMethods failed");
     }
     for (UInt32 index = 0; index < count; ++index) {
-        Pulp7zMethodInfo info{};
+        Format7zMethodInfo info{};
         info.index = index;
         std::string name;
         std::string description;
@@ -1439,11 +1438,11 @@ static int32_t enumerate_methods_impl(const Pulp7zBridge*  bridge,
         info.description              = description.data();
         info.description_len          = static_cast<UInt32>(description.size());
         const int32_t callback_status = callback(user, &info);
-        if (callback_status != PULP7Z_OK) {
+        if (callback_status != FORMAT7Z_OK) {
             return set_error(error, callback_status, "method callback failed");
         }
     }
-    return PULP7Z_OK;
+    return FORMAT7Z_OK;
 }
 
 static bool class_id_from_bytes(const uint8_t bytes[16], GUID& result) {
@@ -1454,9 +1453,9 @@ static bool class_id_from_bytes(const uint8_t bytes[16], GUID& result) {
     return true;
 }
 
-static HRESULT set_properties(IUnknown*                  archive,
-                              Pulp7zThreads              threads,
-                              const Pulp7zUpdateOptions* options = nullptr) {
+static HRESULT set_properties(IUnknown*                    archive,
+                              Format7zThreads              threads,
+                              const Format7zUpdateOptions* options = nullptr) {
     const bool has_method            = options && options->method && options->method_len != 0;
     const bool has_level             = options && options->level >= 0;
     const bool has_solid             = options && options->solid >= 0;
@@ -1530,23 +1529,23 @@ static HRESULT set_properties(IUnknown*                  archive,
 
 } // namespace
 
-extern "C" int32_t pulp7z_bridge_create(Pulp7zCreateObjectFn        create_object,
-                                        Pulp7zGetNumberOfFormatsFn  get_number_of_formats,
-                                        Pulp7zGetHandlerPropertyFn  get_handler_property,
-                                        Pulp7zGetHandlerProperty2Fn get_handler_property2,
-                                        Pulp7zGetNumberOfMethodsFn  get_number_of_methods,
-                                        Pulp7zGetMethodPropertyFn   get_method_property,
-                                        Pulp7zBridge**              out_bridge,
-                                        Pulp7zError*                out_error) {
+extern "C" int32_t format7z_bridge_create(Format7zCreateObjectFn        create_object,
+                                          Format7zGetNumberOfFormatsFn  get_number_of_formats,
+                                          Format7zGetHandlerPropertyFn  get_handler_property,
+                                          Format7zGetHandlerProperty2Fn get_handler_property2,
+                                          Format7zGetNumberOfMethodsFn  get_number_of_methods,
+                                          Format7zGetMethodPropertyFn   get_method_property,
+                                          Format7zBridge**              out_bridge,
+                                          Format7zBridgeError*          out_error) {
     clear_error(out_error);
     if (out_bridge == nullptr || create_object == nullptr || get_number_of_formats == nullptr ||
         get_handler_property == nullptr || get_handler_property2 == nullptr ||
         get_number_of_methods == nullptr || get_method_property == nullptr) {
-        return set_error(out_error, PULP7Z_INVALID_ARGUMENT, "missing Format7z function pointer");
+        return set_error(out_error, FORMAT7Z_INVALID_ARGUMENT, "missing Format7z function pointer");
     }
     *out_bridge = nullptr;
     try {
-        *out_bridge = new Pulp7zBridge{
+        *out_bridge = new Format7zBridge{
             create_object,
             get_number_of_formats,
             get_handler_property,
@@ -1554,65 +1553,67 @@ extern "C" int32_t pulp7z_bridge_create(Pulp7zCreateObjectFn        create_objec
             get_number_of_methods,
             get_method_property,
         };
-        return PULP7Z_OK;
+        return FORMAT7Z_OK;
     } catch (const std::exception&) {
-        return set_error(out_error, PULP7Z_NATIVE_ERROR, "bridge allocation failed");
+        return set_error(out_error, FORMAT7Z_NATIVE_ERROR, "bridge allocation failed");
     } catch (...) {
-        return set_error(out_error, PULP7Z_NATIVE_ERROR, "bridge allocation failed");
+        return set_error(out_error, FORMAT7Z_NATIVE_ERROR, "bridge allocation failed");
     }
 }
 
-extern "C" void pulp7z_bridge_destroy(Pulp7zBridge* bridge) {
+extern "C" void format7z_bridge_destroy(Format7zBridge* bridge) {
     delete bridge;
 }
 
-extern "C" int32_t pulp7z_bridge_enumerate_formats(Pulp7zBridge*        bridge,
-                                                   Pulp7zFormatCallback callback,
-                                                   void*                user,
-                                                   Pulp7zError*         out_error) {
+extern "C" int32_t format7z_bridge_enumerate_formats(Format7zBridge*        bridge,
+                                                     Format7zFormatCallback callback,
+                                                     void*                  user,
+                                                     Format7zBridgeError*   out_error) {
     clear_error(out_error);
     if (bridge == nullptr || callback == nullptr) {
         return set_error(
-            out_error, PULP7Z_INVALID_ARGUMENT, "invalid format enumeration arguments");
+            out_error, FORMAT7Z_INVALID_ARGUMENT, "invalid format enumeration arguments");
     }
     try {
         return enumerate_formats_impl(bridge, callback, user, out_error);
     } catch (const std::exception&) {
-        return set_error(out_error, PULP7Z_NATIVE_ERROR, "C++ exception in format enumeration");
+        return set_error(out_error, FORMAT7Z_NATIVE_ERROR, "C++ exception in format enumeration");
     } catch (...) {
-        return set_error(out_error, PULP7Z_NATIVE_ERROR, "unknown exception in format enumeration");
+        return set_error(
+            out_error, FORMAT7Z_NATIVE_ERROR, "unknown exception in format enumeration");
     }
 }
 
-extern "C" int32_t pulp7z_bridge_enumerate_methods(Pulp7zBridge*        bridge,
-                                                   Pulp7zMethodCallback callback,
-                                                   void*                user,
-                                                   Pulp7zError*         out_error) {
+extern "C" int32_t format7z_bridge_enumerate_methods(Format7zBridge*        bridge,
+                                                     Format7zMethodCallback callback,
+                                                     void*                  user,
+                                                     Format7zBridgeError*   out_error) {
     clear_error(out_error);
     if (bridge == nullptr || callback == nullptr) {
         return set_error(
-            out_error, PULP7Z_INVALID_ARGUMENT, "invalid method enumeration arguments");
+            out_error, FORMAT7Z_INVALID_ARGUMENT, "invalid method enumeration arguments");
     }
     try {
         return enumerate_methods_impl(bridge, callback, user, out_error);
     } catch (const std::exception&) {
-        return set_error(out_error, PULP7Z_NATIVE_ERROR, "C++ exception in method enumeration");
+        return set_error(out_error, FORMAT7Z_NATIVE_ERROR, "C++ exception in method enumeration");
     } catch (...) {
-        return set_error(out_error, PULP7Z_NATIVE_ERROR, "unknown exception in method enumeration");
+        return set_error(
+            out_error, FORMAT7Z_NATIVE_ERROR, "unknown exception in method enumeration");
     }
 }
 
-extern "C" int32_t pulp7z_bridge_list(Pulp7zBridge*               bridge,
-                                      const uint8_t               class_id[16],
-                                      const Pulp7zInputCallbacks* input,
-                                      const Pulp7zOpenCallbacks*  open_callbacks,
-                                      Pulp7zEntryCallback         callback,
-                                      void*                       user,
-                                      Pulp7zError*                out_error) {
+extern "C" int32_t format7z_bridge_list(Format7zBridge*               bridge,
+                                        const uint8_t                 class_id[16],
+                                        const Format7zInputCallbacks* input,
+                                        const Format7zOpenCallbacks*  open_callbacks,
+                                        Format7zEntryCallback         callback,
+                                        void*                         user,
+                                        Format7zBridgeError*          out_error) {
     clear_error(out_error);
     if (bridge == nullptr || class_id == nullptr || input == nullptr || input->read == nullptr ||
         input->seek == nullptr || callback == nullptr) {
-        return set_error(out_error, PULP7Z_INVALID_ARGUMENT, "invalid list arguments");
+        return set_error(out_error, FORMAT7Z_INVALID_ARGUMENT, "invalid list arguments");
     }
     try {
         GUID class_guid{};
@@ -1623,23 +1624,23 @@ extern "C" int32_t pulp7z_bridge_list(Pulp7zBridge*               bridge,
         if (failed(result) || !archive) {
             return set_hresult_error(out_error, result, "cannot create input archive handler");
         }
-        int32_t              callback_status = PULP7Z_OK;
-        auto*                input_spec      = new PulpInStream(input, callback_status);
+        int32_t              callback_status = FORMAT7Z_OK;
+        auto*                input_spec      = new BridgeInStream(input, callback_status);
         CMyComPtr<IInStream> input_stream(input_spec);
-        auto*                open_spec =
-            new PulpOpenCallback(open_callbacks == nullptr ? nullptr : open_callbacks->user,
-                                 open_callbacks == nullptr ? nullptr : open_callbacks->progress,
-                                 open_callbacks == nullptr ? nullptr : open_callbacks->password,
-                                 open_callbacks == nullptr ? nullptr : open_callbacks->volume,
-                                 open_callbacks == nullptr ? nullptr : open_callbacks->archive_name,
-                                 open_callbacks == nullptr ? 0 : open_callbacks->archive_name_len,
-                                 callback_status);
+        auto*                open_spec = new BridgeOpenCallback(
+            open_callbacks == nullptr ? nullptr : open_callbacks->user,
+            open_callbacks == nullptr ? nullptr : open_callbacks->progress,
+            open_callbacks == nullptr ? nullptr : open_callbacks->password,
+            open_callbacks == nullptr ? nullptr : open_callbacks->volume,
+            open_callbacks == nullptr ? nullptr : open_callbacks->archive_name,
+            open_callbacks == nullptr ? 0 : open_callbacks->archive_name_len,
+            callback_status);
         CMyComPtr<IArchiveOpenCallback> open_callback(open_spec);
         const UInt64                    scan_size = 1U << 23;
         result = archive->Open(input_stream, &scan_size, open_callback);
         if (result != S_OK) {
             archive->Close();
-            if (callback_status != PULP7Z_OK) {
+            if (callback_status != FORMAT7Z_OK) {
                 return set_error(out_error, callback_status, "Rust callback failed while opening");
             }
             return set_hresult_error(out_error, result, "Format7z could not open the archive");
@@ -1650,7 +1651,7 @@ extern "C" int32_t pulp7z_bridge_list(Pulp7zBridge*               bridge,
             archive->Close();
             return set_hresult_error(out_error, result, "GetNumberOfItems failed");
         }
-        PulpListCallback visitor(callback, user, callback_status);
+        BridgeListCallback visitor(callback, user, callback_status);
         for (UInt32 index = 0; index < count; ++index) {
             EntryData entry;
             result = fill_entry(archive, index, entry);
@@ -1659,7 +1660,7 @@ extern "C" int32_t pulp7z_bridge_list(Pulp7zBridge*               bridge,
             }
         }
         const HRESULT close_result = archive->Close();
-        if (callback_status != PULP7Z_OK) {
+        if (callback_status != FORMAT7Z_OK) {
             return set_error(out_error, callback_status, "Rust callback failed while listing");
         }
         if (failed(result)) {
@@ -1668,23 +1669,23 @@ extern "C" int32_t pulp7z_bridge_list(Pulp7zBridge*               bridge,
         if (failed(close_result)) {
             return set_hresult_error(out_error, close_result, "archive close failed");
         }
-        return PULP7Z_OK;
+        return FORMAT7Z_OK;
     } catch (const std::exception&) {
-        return set_error(out_error, PULP7Z_NATIVE_ERROR, "C++ exception while listing");
+        return set_error(out_error, FORMAT7Z_NATIVE_ERROR, "C++ exception while listing");
     } catch (...) {
-        return set_error(out_error, PULP7Z_NATIVE_ERROR, "unknown exception while listing");
+        return set_error(out_error, FORMAT7Z_NATIVE_ERROR, "unknown exception while listing");
     }
 }
 
-extern "C" int32_t pulp7z_bridge_probe(Pulp7zBridge*               bridge,
-                                       const uint8_t               class_id[16],
-                                       const Pulp7zInputCallbacks* input,
-                                       const Pulp7zOpenCallbacks*  open_callbacks,
-                                       Pulp7zError*                out_error) {
+extern "C" int32_t format7z_bridge_probe(Format7zBridge*               bridge,
+                                         const uint8_t                 class_id[16],
+                                         const Format7zInputCallbacks* input,
+                                         const Format7zOpenCallbacks*  open_callbacks,
+                                         Format7zBridgeError*          out_error) {
     clear_error(out_error);
     if (bridge == nullptr || class_id == nullptr || input == nullptr || input->read == nullptr ||
         input->seek == nullptr) {
-        return set_error(out_error, PULP7Z_INVALID_ARGUMENT, "invalid probe arguments");
+        return set_error(out_error, FORMAT7Z_INVALID_ARGUMENT, "invalid probe arguments");
     }
     try {
         GUID class_guid{};
@@ -1695,54 +1696,54 @@ extern "C" int32_t pulp7z_bridge_probe(Pulp7zBridge*               bridge,
         if (failed(result) || !archive) {
             return set_hresult_error(out_error, result, "cannot create input archive handler");
         }
-        int32_t              callback_status = PULP7Z_OK;
-        auto*                input_spec      = new PulpInStream(input, callback_status);
+        int32_t              callback_status = FORMAT7Z_OK;
+        auto*                input_spec      = new BridgeInStream(input, callback_status);
         CMyComPtr<IInStream> input_stream(input_spec);
-        auto*                open_spec =
-            new PulpOpenCallback(open_callbacks == nullptr ? nullptr : open_callbacks->user,
-                                 open_callbacks == nullptr ? nullptr : open_callbacks->progress,
-                                 open_callbacks == nullptr ? nullptr : open_callbacks->password,
-                                 open_callbacks == nullptr ? nullptr : open_callbacks->volume,
-                                 open_callbacks == nullptr ? nullptr : open_callbacks->archive_name,
-                                 open_callbacks == nullptr ? 0 : open_callbacks->archive_name_len,
-                                 callback_status);
+        auto*                open_spec = new BridgeOpenCallback(
+            open_callbacks == nullptr ? nullptr : open_callbacks->user,
+            open_callbacks == nullptr ? nullptr : open_callbacks->progress,
+            open_callbacks == nullptr ? nullptr : open_callbacks->password,
+            open_callbacks == nullptr ? nullptr : open_callbacks->volume,
+            open_callbacks == nullptr ? nullptr : open_callbacks->archive_name,
+            open_callbacks == nullptr ? 0 : open_callbacks->archive_name_len,
+            callback_status);
         CMyComPtr<IArchiveOpenCallback> open_callback(open_spec);
         const UInt64                    scan_size = 1U << 23;
         result = archive->Open(input_stream, &scan_size, open_callback);
         if (result != S_OK) {
             archive->Close();
-            if (callback_status != PULP7Z_OK) {
+            if (callback_status != FORMAT7Z_OK) {
                 return set_error(out_error, callback_status, "Rust callback failed while probing");
             }
             return set_hresult_error(out_error, result, "Format7z could not open the archive");
         }
         const HRESULT close_result = archive->Close();
-        if (callback_status != PULP7Z_OK) {
+        if (callback_status != FORMAT7Z_OK) {
             return set_error(out_error, callback_status, "Rust callback failed while probing");
         }
         if (failed(close_result)) {
             return set_hresult_error(out_error, close_result, "archive close failed");
         }
-        return PULP7Z_OK;
+        return FORMAT7Z_OK;
     } catch (const std::exception&) {
-        return set_error(out_error, PULP7Z_NATIVE_ERROR, "C++ exception while probing");
+        return set_error(out_error, FORMAT7Z_NATIVE_ERROR, "C++ exception while probing");
     } catch (...) {
-        return set_error(out_error, PULP7Z_NATIVE_ERROR, "unknown exception while probing");
+        return set_error(out_error, FORMAT7Z_NATIVE_ERROR, "unknown exception while probing");
     }
 }
 
-extern "C" int32_t pulp7z_bridge_copy_entry(Pulp7zBridge*                bridge,
-                                             const uint8_t                class_id[16],
-                                             Pulp7zThreads                threads,
-                                             const Pulp7zInputCallbacks*  input,
-                                             const Pulp7zOpenCallbacks*   open_callbacks,
-                                             uint32_t                     index,
-                                             const Pulp7zOutputCallbacks* output,
-                                             Pulp7zError*                  out_error) {
+extern "C" int32_t format7z_bridge_copy_entry(Format7zBridge*                bridge,
+                                              const uint8_t                  class_id[16],
+                                              Format7zThreads                threads,
+                                              const Format7zInputCallbacks*  input,
+                                              const Format7zOpenCallbacks*   open_callbacks,
+                                              uint32_t                       index,
+                                              const Format7zOutputCallbacks* output,
+                                              Format7zBridgeError*           out_error) {
     clear_error(out_error);
     if (bridge == nullptr || class_id == nullptr || input == nullptr || input->read == nullptr ||
         input->seek == nullptr || output == nullptr || output->write == nullptr) {
-        return set_error(out_error, PULP7Z_INVALID_ARGUMENT, "invalid copy-entry arguments");
+        return set_error(out_error, FORMAT7Z_INVALID_ARGUMENT, "invalid copy-entry arguments");
     }
     try {
         GUID class_guid{};
@@ -1758,42 +1759,41 @@ extern "C" int32_t pulp7z_bridge_copy_entry(Pulp7zBridge*                bridge,
             return set_hresult_error(out_error, result, "SetProperties failed");
         }
 
-        int32_t              callback_status = PULP7Z_OK;
-        auto*                input_spec      = new PulpInStream(input, callback_status);
+        int32_t              callback_status = FORMAT7Z_OK;
+        auto*                input_spec      = new BridgeInStream(input, callback_status);
         CMyComPtr<IInStream> input_stream(input_spec);
-        auto*                open_spec =
-            new PulpOpenCallback(open_callbacks == nullptr ? nullptr : open_callbacks->user,
-                                 open_callbacks == nullptr ? nullptr : open_callbacks->progress,
-                                 open_callbacks == nullptr ? nullptr : open_callbacks->password,
-                                 open_callbacks == nullptr ? nullptr : open_callbacks->volume,
-                                 open_callbacks == nullptr ? nullptr : open_callbacks->archive_name,
-                                 open_callbacks == nullptr ? 0 : open_callbacks->archive_name_len,
-                                 callback_status);
+        auto*                open_spec = new BridgeOpenCallback(
+            open_callbacks == nullptr ? nullptr : open_callbacks->user,
+            open_callbacks == nullptr ? nullptr : open_callbacks->progress,
+            open_callbacks == nullptr ? nullptr : open_callbacks->password,
+            open_callbacks == nullptr ? nullptr : open_callbacks->volume,
+            open_callbacks == nullptr ? nullptr : open_callbacks->archive_name,
+            open_callbacks == nullptr ? 0 : open_callbacks->archive_name_len,
+            callback_status);
         CMyComPtr<IArchiveOpenCallback> open_callback(open_spec);
         const UInt64                    scan_size = 1U << 23;
         result = archive->Open(input_stream, &scan_size, open_callback);
         if (result != S_OK) {
             archive->Close();
-            if (callback_status != PULP7Z_OK) {
-                return set_error(
-                    out_error, callback_status, "Rust callback failed while opening");
+            if (callback_status != FORMAT7Z_OK) {
+                return set_error(out_error, callback_status, "Rust callback failed while opening");
             }
             return set_hresult_error(out_error, result, "Format7z could not open the archive");
         }
 
         CMyComPtr<IInArchiveGetStream> get_stream;
-        result = archive->QueryInterface(
-            IID_IInArchiveGetStream, reinterpret_cast<void**>(&get_stream));
+        result =
+            archive->QueryInterface(IID_IInArchiveGetStream, reinterpret_cast<void**>(&get_stream));
         if (failed(result) || !get_stream) {
             const HRESULT close_result = archive->Close();
-            if (callback_status != PULP7Z_OK) {
+            if (callback_status != FORMAT7Z_OK) {
                 return set_error(
                     out_error, callback_status, "Rust callback failed while opening the archive");
             }
             if (failed(close_result)) {
                 return set_hresult_error(out_error, close_result, "archive close failed");
             }
-            return PULP7Z_STREAM_UNAVAILABLE;
+            return FORMAT7Z_STREAM_UNAVAILABLE;
         }
 
         CMyComPtr<ISequentialInStream> child_stream;
@@ -1802,27 +1802,27 @@ extern "C" int32_t pulp7z_bridge_copy_entry(Pulp7zBridge*                bridge,
             get_stream.Release();
             child_stream.Release();
             const HRESULT close_result = archive->Close();
-            if (callback_status != PULP7Z_OK) {
+            if (callback_status != FORMAT7Z_OK) {
                 return set_error(
                     out_error, callback_status, "Rust callback failed while opening the entry");
             }
             if (failed(close_result)) {
                 return set_hresult_error(out_error, close_result, "archive close failed");
             }
-            return PULP7Z_STREAM_UNAVAILABLE;
+            return FORMAT7Z_STREAM_UNAVAILABLE;
         }
 
-        PulpOutputStream output_spec(output, callback_status);
-        auto*            output_stream = static_cast<ISequentialOutStream*>(&output_spec);
+        BridgeOutputStream   output_spec(output, callback_status);
+        auto*                output_stream = static_cast<ISequentialOutStream*>(&output_spec);
         std::vector<uint8_t> buffer(1U << 20);
-        UInt64                completed = 0;
+        UInt64               completed = 0;
         while (true) {
             UInt32 read = 0;
-            result       = child_stream->Read(buffer.data(), static_cast<UInt32>(buffer.size()), &read);
+            result = child_stream->Read(buffer.data(), static_cast<UInt32>(buffer.size()), &read);
             if (failed(result)) {
                 break;
             }
-            if (callback_status != PULP7Z_OK) {
+            if (callback_status != FORMAT7Z_OK) {
                 result = E_ABORT;
                 break;
             }
@@ -1831,7 +1831,7 @@ extern "C" int32_t pulp7z_bridge_copy_entry(Pulp7zBridge*                bridge,
             }
 
             UInt32 written = 0;
-            result          = output_stream->Write(buffer.data(), read, &written);
+            result         = output_stream->Write(buffer.data(), read, &written);
             if (failed(result) || written != read) {
                 if (!failed(result)) {
                     result = E_FAIL;
@@ -1846,7 +1846,7 @@ extern "C" int32_t pulp7z_bridge_copy_entry(Pulp7zBridge*                bridge,
             if (open_callbacks != nullptr && open_callbacks->progress != nullptr) {
                 const int32_t status =
                     open_callbacks->progress(open_callbacks->user, 0, completed, 1);
-                if (status != PULP7Z_OK) {
+                if (status != FORMAT7Z_OK) {
                     callback_status = status;
                     result          = E_ABORT;
                     break;
@@ -1857,7 +1857,7 @@ extern "C" int32_t pulp7z_bridge_copy_entry(Pulp7zBridge*                bridge,
         child_stream.Release();
         get_stream.Release();
         const HRESULT close_result = archive->Close();
-        if (callback_status != PULP7Z_OK) {
+        if (callback_status != FORMAT7Z_OK) {
             return set_error(out_error, callback_status, "Rust callback failed while copying");
         }
         if (failed(result)) {
@@ -1866,28 +1866,28 @@ extern "C" int32_t pulp7z_bridge_copy_entry(Pulp7zBridge*                bridge,
         if (failed(close_result)) {
             return set_hresult_error(out_error, close_result, "archive close failed");
         }
-        return PULP7Z_OK;
+        return FORMAT7Z_OK;
     } catch (const std::exception&) {
-        return set_error(out_error, PULP7Z_NATIVE_ERROR, "C++ exception while copying entry");
+        return set_error(out_error, FORMAT7Z_NATIVE_ERROR, "C++ exception while copying entry");
     } catch (...) {
-        return set_error(out_error, PULP7Z_NATIVE_ERROR, "unknown exception while copying entry");
+        return set_error(out_error, FORMAT7Z_NATIVE_ERROR, "unknown exception while copying entry");
     }
 }
 
-extern "C" int32_t pulp7z_bridge_extract(Pulp7zBridge*                 bridge,
-                                         const uint8_t                 class_id[16],
-                                         Pulp7zThreads                 threads,
-                                         const Pulp7zInputCallbacks*   input,
-                                         const uint32_t*               indices,
-                                         uint32_t                      index_count,
-                                         int32_t                       test_mode,
-                                         const Pulp7zExtractCallbacks* callbacks,
-                                         Pulp7zError*                  out_error) {
+extern "C" int32_t format7z_bridge_extract(Format7zBridge*                 bridge,
+                                           const uint8_t                   class_id[16],
+                                           Format7zThreads                 threads,
+                                           const Format7zInputCallbacks*   input,
+                                           const uint32_t*                 indices,
+                                           uint32_t                        index_count,
+                                           int32_t                         test_mode,
+                                           const Format7zExtractCallbacks* callbacks,
+                                           Format7zBridgeError*            out_error) {
     clear_error(out_error);
     if (bridge == nullptr || class_id == nullptr || input == nullptr || input->read == nullptr ||
         input->seek == nullptr || callbacks == nullptr || callbacks->begin == nullptr ||
         callbacks->finish == nullptr || (index_count != 0 && indices == nullptr)) {
-        return set_error(out_error, PULP7Z_INVALID_ARGUMENT, "invalid extract arguments");
+        return set_error(out_error, FORMAT7Z_INVALID_ARGUMENT, "invalid extract arguments");
     }
     try {
         GUID class_guid{};
@@ -1902,36 +1902,35 @@ extern "C" int32_t pulp7z_bridge_extract(Pulp7zBridge*                 bridge,
         if (failed(result)) {
             return set_hresult_error(out_error, result, "SetProperties failed");
         }
-        int32_t              callback_status = PULP7Z_OK;
-        auto*                input_spec      = new PulpInStream(input, callback_status);
+        int32_t              callback_status = FORMAT7Z_OK;
+        auto*                input_spec      = new BridgeInStream(input, callback_status);
         CMyComPtr<IInStream> input_stream(input_spec);
-        auto*                open_spec = new PulpOpenCallback(
-            callbacks->user,
-            callbacks->progress,
-            callbacks->password,
-            callbacks->volume,
-            callbacks->archive_name,
-            callbacks->archive_name_len,
-            callback_status);
+        auto*                open_spec = new BridgeOpenCallback(callbacks->user,
+                                                                callbacks->progress,
+                                                                callbacks->password,
+                                                                callbacks->volume,
+                                                                callbacks->archive_name,
+                                                                callbacks->archive_name_len,
+                                                                callback_status);
         CMyComPtr<IArchiveOpenCallback> open_callback(open_spec);
         const UInt64                    scan_size = 1U << 23;
         result = archive->Open(input_stream, &scan_size, open_callback);
         if (result != S_OK) {
             archive->Close();
-            if (callback_status != PULP7Z_OK) {
+            if (callback_status != FORMAT7Z_OK) {
                 return set_error(out_error, callback_status, "Rust callback failed while opening");
             }
             return set_hresult_error(out_error, result, "Format7z could not open the archive");
         }
 
-        auto* extract_spec = new PulpExtractCallback(archive, callbacks, callback_status);
+        auto* extract_spec = new BridgeExtractCallback(archive, callbacks, callback_status);
         CMyComPtr<IArchiveExtractCallback> extract_callback(extract_spec);
         result = archive->Extract(indices,
                                   index_count == 0 ? static_cast<UInt32>(-1) : index_count,
                                   test_mode,
                                   extract_callback);
         const HRESULT close_result = archive->Close();
-        if (callback_status != PULP7Z_OK) {
+        if (callback_status != FORMAT7Z_OK) {
             return set_error(out_error, callback_status, "Rust callback failed while extracting");
         }
         if (failed(result)) {
@@ -1940,26 +1939,26 @@ extern "C" int32_t pulp7z_bridge_extract(Pulp7zBridge*                 bridge,
         if (failed(close_result)) {
             return set_hresult_error(out_error, close_result, "archive close failed");
         }
-        return PULP7Z_OK;
+        return FORMAT7Z_OK;
     } catch (const std::exception&) {
-        return set_error(out_error, PULP7Z_NATIVE_ERROR, "C++ exception while extracting");
+        return set_error(out_error, FORMAT7Z_NATIVE_ERROR, "C++ exception while extracting");
     } catch (...) {
-        return set_error(out_error, PULP7Z_NATIVE_ERROR, "unknown exception while extracting");
+        return set_error(out_error, FORMAT7Z_NATIVE_ERROR, "unknown exception while extracting");
     }
 }
 
-extern "C" int32_t pulp7z_bridge_update(Pulp7zBridge*                bridge,
-                                        const uint8_t                class_id[16],
-                                        Pulp7zThreads                threads,
-                                        const Pulp7zOutputCallbacks* output,
-                                        const Pulp7zSourceCallbacks* source,
-                                        const Pulp7zUpdateOptions*   options,
-                                        Pulp7zError*                 out_error) {
+extern "C" int32_t format7z_bridge_update(Format7zBridge*                bridge,
+                                          const uint8_t                  class_id[16],
+                                          Format7zThreads                threads,
+                                          const Format7zOutputCallbacks* output,
+                                          const Format7zSourceCallbacks* source,
+                                          const Format7zUpdateOptions*   options,
+                                          Format7zBridgeError*           out_error) {
     clear_error(out_error);
     if (bridge == nullptr || class_id == nullptr || output == nullptr || output->write == nullptr ||
         source == nullptr || source->entry == nullptr || source->read == nullptr ||
         options == nullptr) {
-        return set_error(out_error, PULP7Z_INVALID_ARGUMENT, "invalid update arguments");
+        return set_error(out_error, FORMAT7Z_INVALID_ARGUMENT, "invalid update arguments");
     }
     try {
         GUID class_guid{};
@@ -1976,13 +1975,13 @@ extern "C" int32_t pulp7z_bridge_update(Pulp7zBridge*                bridge,
             return set_hresult_error(out_error, result, "SetProperties failed");
         }
 
-        int32_t                         callback_status = PULP7Z_OK;
-        auto*                           output_spec = new PulpOutputStream(output, callback_status);
+        int32_t callback_status = FORMAT7Z_OK;
+        auto*   output_spec     = new BridgeOutputStream(output, callback_status);
         CMyComPtr<ISequentialOutStream> output_stream(output_spec);
-        auto* update_spec = new PulpUpdateCallback(source, callback_status);
+        auto* update_spec = new BridgeUpdateCallback(source, callback_status);
         CMyComPtr<IArchiveUpdateCallback> update_callback(update_spec);
         result = archive->UpdateItems(output_stream, source->count, update_callback);
-        if (callback_status != PULP7Z_OK) {
+        if (callback_status != FORMAT7Z_OK) {
             char message[128]{};
             std::snprintf(message,
                           sizeof(message),
@@ -1996,10 +1995,10 @@ extern "C" int32_t pulp7z_bridge_update(Pulp7zBridge*                bridge,
                 message, sizeof(message), "Format7z update failed after %s", update_spec->stage());
             return set_hresult_error(out_error, result, message);
         }
-        return PULP7Z_OK;
+        return FORMAT7Z_OK;
     } catch (const std::exception&) {
-        return set_error(out_error, PULP7Z_NATIVE_ERROR, "C++ exception while updating");
+        return set_error(out_error, FORMAT7Z_NATIVE_ERROR, "C++ exception while updating");
     } catch (...) {
-        return set_error(out_error, PULP7Z_NATIVE_ERROR, "unknown exception while updating");
+        return set_error(out_error, FORMAT7Z_NATIVE_ERROR, "unknown exception while updating");
     }
 }

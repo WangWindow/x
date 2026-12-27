@@ -1,5 +1,5 @@
-#ifndef PULP_7Z_BRIDGE_H
-#define PULP_7Z_BRIDGE_H
+#ifndef FORMAT7Z_BRIDGE_H
+#define FORMAT7Z_BRIDGE_H
 
 /*
  * This header is the private, fixed-width C ABI boundary of format7z.
@@ -12,30 +12,30 @@
 extern "C" {
 #endif
 
-typedef struct Pulp7zBridge Pulp7zBridge;
+typedef struct Format7zBridge Format7zBridge;
 
-#define PULP7Z_OK 0
-#define PULP7Z_INVALID_ARGUMENT (-1)
-#define PULP7Z_CALLBACK_ERROR (-2)
-#define PULP7Z_PASSWORD_DECLINED (-3)
-#define PULP7Z_NATIVE_ERROR (-4)
-#define PULP7Z_STREAM_UNAVAILABLE (-5)
+#define FORMAT7Z_OK 0
+#define FORMAT7Z_INVALID_ARGUMENT (-1)
+#define FORMAT7Z_CALLBACK_ERROR (-2)
+#define FORMAT7Z_PASSWORD_DECLINED (-3)
+#define FORMAT7Z_NATIVE_ERROR (-4)
+#define FORMAT7Z_STREAM_UNAVAILABLE (-5)
 
-typedef int32_t (*Pulp7zCreateObjectFn)(const void* class_id,
-                                        const void* interface_id,
-                                        void**      object);
-typedef int32_t (*Pulp7zGetNumberOfFormatsFn)(uint32_t* number);
-typedef int32_t (*Pulp7zGetHandlerPropertyFn)(uint32_t property_id, void* value);
-typedef int32_t (*Pulp7zGetHandlerProperty2Fn)(uint32_t index, uint32_t property_id, void* value);
-typedef int32_t (*Pulp7zGetNumberOfMethodsFn)(uint32_t* number);
-typedef int32_t (*Pulp7zGetMethodPropertyFn)(uint32_t index, uint32_t property_id, void* value);
+typedef int32_t (*Format7zCreateObjectFn)(const void* class_id,
+                                          const void* interface_id,
+                                          void**      object);
+typedef int32_t (*Format7zGetNumberOfFormatsFn)(uint32_t* number);
+typedef int32_t (*Format7zGetHandlerPropertyFn)(uint32_t property_id, void* value);
+typedef int32_t (*Format7zGetHandlerProperty2Fn)(uint32_t index, uint32_t property_id, void* value);
+typedef int32_t (*Format7zGetNumberOfMethodsFn)(uint32_t* number);
+typedef int32_t (*Format7zGetMethodPropertyFn)(uint32_t index, uint32_t property_id, void* value);
 
-typedef struct Pulp7zError {
+typedef struct Format7zBridgeError {
     int32_t status;
     char    message[512];
-} Pulp7zError;
+} Format7zBridgeError;
 
-typedef struct Pulp7zFormatInfo {
+typedef struct Format7zFormatInfo {
     uint32_t       index;
     uint8_t        class_id[16];
     uint8_t        has_class_id;
@@ -56,11 +56,11 @@ typedef struct Pulp7zFormatInfo {
     uint32_t       signature_len;
     const uint8_t* multi_signature;
     uint32_t       multi_signature_len;
-} Pulp7zFormatInfo;
+} Format7zFormatInfo;
 
-typedef int32_t (*Pulp7zFormatCallback)(void* user, const Pulp7zFormatInfo* info);
+typedef int32_t (*Format7zFormatCallback)(void* user, const Format7zFormatInfo* info);
 
-typedef struct Pulp7zMethodInfo {
+typedef struct Format7zMethodInfo {
     uint32_t    index;
     uint8_t     id[16];
     uint8_t     has_id;
@@ -75,11 +75,11 @@ typedef struct Pulp7zMethodInfo {
     uint8_t     decoder_assigned;
     uint8_t     encoder_assigned;
     uint8_t     is_filter;
-} Pulp7zMethodInfo;
+} Format7zMethodInfo;
 
-typedef int32_t (*Pulp7zMethodCallback)(void* user, const Pulp7zMethodInfo* info);
+typedef int32_t (*Format7zMethodCallback)(void* user, const Format7zMethodInfo* info);
 
-typedef struct Pulp7zEntryInfo {
+typedef struct Format7zEntryInfo {
     uint32_t    index;
     const char* path;
     uint32_t    path_len;
@@ -102,181 +102,181 @@ typedef struct Pulp7zEntryInfo {
     uint32_t    method_len;
     const char* link_target;
     uint32_t    link_target_len;
-} Pulp7zEntryInfo;
+} Format7zEntryInfo;
 
-typedef int32_t (*Pulp7zEntryCallback)(void* user, const Pulp7zEntryInfo* info);
+typedef int32_t (*Format7zEntryCallback)(void* user, const Format7zEntryInfo* info);
 
-typedef int32_t (*Pulp7zReadCallback)(void*     user,
-                                      uint8_t*  data,
-                                      uint32_t  size,
-                                      uint32_t* processed);
-typedef int32_t (*Pulp7zSeekCallback)(void*     user,
-                                      int64_t   offset,
-                                      uint32_t  origin,
-                                      uint64_t* position);
-typedef int32_t (*Pulp7zWriteCallback)(void*          user,
-                                       const uint8_t* data,
-                                       uint32_t       size,
-                                       uint32_t*      processed);
+typedef int32_t (*Format7zReadCallback)(void*     user,
+                                        uint8_t*  data,
+                                        uint32_t  size,
+                                        uint32_t* processed);
+typedef int32_t (*Format7zSeekCallback)(void*     user,
+                                        int64_t   offset,
+                                        uint32_t  origin,
+                                        uint64_t* position);
+typedef int32_t (*Format7zWriteCallback)(void*          user,
+                                         const uint8_t* data,
+                                         uint32_t       size,
+                                         uint32_t*      processed);
 
-typedef struct Pulp7zInputCallbacks {
-    void*              user;
-    Pulp7zReadCallback read;
-    Pulp7zSeekCallback seek;
-} Pulp7zInputCallbacks;
+typedef struct Format7zInputCallbacks {
+    void*                user;
+    Format7zReadCallback read;
+    Format7zSeekCallback seek;
+} Format7zInputCallbacks;
 
-typedef struct Pulp7zOutputCallbacks {
-    void*               user;
-    Pulp7zWriteCallback write;
-    Pulp7zSeekCallback  seek;
-} Pulp7zOutputCallbacks;
+typedef struct Format7zOutputCallbacks {
+    void*                 user;
+    Format7zWriteCallback write;
+    Format7zSeekCallback  seek;
+} Format7zOutputCallbacks;
 
-typedef int32_t (*Pulp7zProgressCallback)(void*    user,
-                                          uint64_t total,
-                                          uint64_t completed,
-                                          uint32_t phase);
-typedef int32_t (*Pulp7zPasswordCallback)(void*     user,
-                                          uint32_t  reason,
-                                          uint32_t  attempt,
-                                          uint8_t*  password,
-                                          uint32_t  capacity,
-                                          uint32_t* length);
+typedef int32_t (*Format7zProgressCallback)(void*    user,
+                                            uint64_t total,
+                                            uint64_t completed,
+                                            uint32_t phase);
+typedef int32_t (*Format7zPasswordCallback)(void*     user,
+                                            uint32_t  reason,
+                                            uint32_t  attempt,
+                                            uint8_t*  password,
+                                            uint32_t  capacity,
+                                            uint32_t* length);
 
-typedef void (*Pulp7zVolumeCloseCallback)(void* user);
+typedef void (*Format7zVolumeCloseCallback)(void* user);
 
-typedef struct Pulp7zVolumeCallbacks {
-    void*                     user;
-    Pulp7zReadCallback         read;
-    Pulp7zSeekCallback         seek;
-    Pulp7zVolumeCloseCallback  close;
-} Pulp7zVolumeCallbacks;
-
-typedef int32_t (*Pulp7zOpenVolumeCallback)(void*                  user,
-                                             const char*            name,
-                                             uint32_t               name_len,
-                                             Pulp7zVolumeCallbacks* callbacks);
-
-typedef struct Pulp7zOpenCallbacks {
-    void*                  user;
-    Pulp7zProgressCallback progress;
-    Pulp7zPasswordCallback password;
-    Pulp7zOpenVolumeCallback volume;
-    const char*             archive_name;
-    uint32_t                archive_name_len;
-} Pulp7zOpenCallbacks;
-
-typedef int32_t (*Pulp7zExtractBeginCallback)(void*                  user,
-                                              const Pulp7zEntryInfo* info,
-                                              uint32_t               ask_mode,
-                                              uint32_t*              decision);
-typedef int32_t (*Pulp7zExtractWriteCallback)(void*          user,
-                                              const uint8_t* data,
-                                              uint32_t       size,
-                                              uint32_t*      processed);
-typedef int32_t (*Pulp7zExtractFinishCallback)(void*                  user,
-                                               const Pulp7zEntryInfo* info,
-                                               int32_t                operation_result,
-                                               uint64_t               bytes);
-
-typedef struct Pulp7zExtractCallbacks {
+typedef struct Format7zVolumeCallbacks {
     void*                       user;
-    Pulp7zProgressCallback      progress;
-    Pulp7zPasswordCallback      password;
-    Pulp7zOpenVolumeCallback    volume;
-    const char*                 archive_name;
-    uint32_t                    archive_name_len;
-    Pulp7zExtractBeginCallback  begin;
-    Pulp7zExtractWriteCallback  write;
-    Pulp7zExtractFinishCallback finish;
-} Pulp7zExtractCallbacks;
+    Format7zReadCallback        read;
+    Format7zSeekCallback        seek;
+    Format7zVolumeCloseCallback close;
+} Format7zVolumeCallbacks;
 
-typedef int32_t (*Pulp7zSourceEntryCallback)(void* user, uint32_t index, Pulp7zEntryInfo* info);
-typedef int32_t (*Pulp7zSourceReadCallback)(
+typedef int32_t (*Format7zOpenVolumeCallback)(void*                    user,
+                                              const char*              name,
+                                              uint32_t                 name_len,
+                                              Format7zVolumeCallbacks* callbacks);
+
+typedef struct Format7zOpenCallbacks {
+    void*                      user;
+    Format7zProgressCallback   progress;
+    Format7zPasswordCallback   password;
+    Format7zOpenVolumeCallback volume;
+    const char*                archive_name;
+    uint32_t                   archive_name_len;
+} Format7zOpenCallbacks;
+
+typedef int32_t (*Format7zExtractBeginCallback)(void*                    user,
+                                                const Format7zEntryInfo* info,
+                                                uint32_t                 ask_mode,
+                                                uint32_t*                decision);
+typedef int32_t (*Format7zExtractWriteCallback)(void*          user,
+                                                const uint8_t* data,
+                                                uint32_t       size,
+                                                uint32_t*      processed);
+typedef int32_t (*Format7zExtractFinishCallback)(void*                    user,
+                                                 const Format7zEntryInfo* info,
+                                                 int32_t                  operation_result,
+                                                 uint64_t                 bytes);
+
+typedef struct Format7zExtractCallbacks {
+    void*                         user;
+    Format7zProgressCallback      progress;
+    Format7zPasswordCallback      password;
+    Format7zOpenVolumeCallback    volume;
+    const char*                   archive_name;
+    uint32_t                      archive_name_len;
+    Format7zExtractBeginCallback  begin;
+    Format7zExtractWriteCallback  write;
+    Format7zExtractFinishCallback finish;
+} Format7zExtractCallbacks;
+
+typedef int32_t (*Format7zSourceEntryCallback)(void* user, uint32_t index, Format7zEntryInfo* info);
+typedef int32_t (*Format7zSourceReadCallback)(
     void* user, uint32_t index, uint8_t* data, uint32_t size, uint32_t* processed);
 
-typedef struct Pulp7zSourceCallbacks {
-    void*                     user;
-    uint32_t                  count;
-    Pulp7zSourceEntryCallback entry;
-    Pulp7zSourceReadCallback  read;
-    Pulp7zProgressCallback    progress;
-    Pulp7zPasswordCallback    password;
-} Pulp7zSourceCallbacks;
+typedef struct Format7zSourceCallbacks {
+    void*                       user;
+    uint32_t                    count;
+    Format7zSourceEntryCallback entry;
+    Format7zSourceReadCallback  read;
+    Format7zProgressCallback    progress;
+    Format7zPasswordCallback    password;
+} Format7zSourceCallbacks;
 
-typedef struct Pulp7zThreads {
+typedef struct Format7zThreads {
     uint32_t count;
     uint64_t memory_bytes;
-} Pulp7zThreads;
+} Format7zThreads;
 
-typedef struct Pulp7zUpdateOptions {
+typedef struct Format7zUpdateOptions {
     const char* method;
     uint32_t    method_len;
     int32_t     level;
     int32_t     solid;
     int32_t     header_encryption;
-} Pulp7zUpdateOptions;
+} Format7zUpdateOptions;
 
-int32_t pulp7z_bridge_create(Pulp7zCreateObjectFn        create_object,
-                             Pulp7zGetNumberOfFormatsFn  get_number_of_formats,
-                             Pulp7zGetHandlerPropertyFn  get_handler_property,
-                             Pulp7zGetHandlerProperty2Fn get_handler_property2,
-                             Pulp7zGetNumberOfMethodsFn  get_number_of_methods,
-                             Pulp7zGetMethodPropertyFn   get_method_property,
-                             Pulp7zBridge**              out_bridge,
-                             Pulp7zError*                out_error);
+int32_t format7z_bridge_create(Format7zCreateObjectFn        create_object,
+                               Format7zGetNumberOfFormatsFn  get_number_of_formats,
+                               Format7zGetHandlerPropertyFn  get_handler_property,
+                               Format7zGetHandlerProperty2Fn get_handler_property2,
+                               Format7zGetNumberOfMethodsFn  get_number_of_methods,
+                               Format7zGetMethodPropertyFn   get_method_property,
+                               Format7zBridge**              out_bridge,
+                               Format7zBridgeError*          out_error);
 
-void pulp7z_bridge_destroy(Pulp7zBridge* bridge);
+void format7z_bridge_destroy(Format7zBridge* bridge);
 
-int32_t pulp7z_bridge_enumerate_formats(Pulp7zBridge*        bridge,
-                                        Pulp7zFormatCallback callback,
-                                        void*                user,
-                                        Pulp7zError*         out_error);
+int32_t format7z_bridge_enumerate_formats(Format7zBridge*        bridge,
+                                          Format7zFormatCallback callback,
+                                          void*                  user,
+                                          Format7zBridgeError*   out_error);
 
-int32_t pulp7z_bridge_enumerate_methods(Pulp7zBridge*        bridge,
-                                        Pulp7zMethodCallback callback,
-                                        void*                user,
-                                        Pulp7zError*         out_error);
+int32_t format7z_bridge_enumerate_methods(Format7zBridge*        bridge,
+                                          Format7zMethodCallback callback,
+                                          void*                  user,
+                                          Format7zBridgeError*   out_error);
 
-int32_t pulp7z_bridge_list(Pulp7zBridge*               bridge,
-                           const uint8_t               class_id[16],
-                           const Pulp7zInputCallbacks* input,
-                           const Pulp7zOpenCallbacks*  open_callbacks,
-                           Pulp7zEntryCallback         callback,
-                           void*                       user,
-                           Pulp7zError*                out_error);
+int32_t format7z_bridge_list(Format7zBridge*               bridge,
+                             const uint8_t                 class_id[16],
+                             const Format7zInputCallbacks* input,
+                             const Format7zOpenCallbacks*  open_callbacks,
+                             Format7zEntryCallback         callback,
+                             void*                         user,
+                             Format7zBridgeError*          out_error);
 
-int32_t pulp7z_bridge_probe(Pulp7zBridge*               bridge,
-                            const uint8_t               class_id[16],
-                            const Pulp7zInputCallbacks* input,
-                            const Pulp7zOpenCallbacks*  open_callbacks,
-                            Pulp7zError*                out_error);
-
-int32_t pulp7z_bridge_copy_entry(Pulp7zBridge*                bridge,
-                                 const uint8_t                class_id[16],
-                                 Pulp7zThreads                threads,
-                                 const Pulp7zInputCallbacks*  input,
-                                 const Pulp7zOpenCallbacks*   open_callbacks,
-                                 uint32_t                     index,
-                                 const Pulp7zOutputCallbacks* output,
-                                 Pulp7zError*                  out_error);
-
-int32_t pulp7z_bridge_extract(Pulp7zBridge*                 bridge,
+int32_t format7z_bridge_probe(Format7zBridge*               bridge,
                               const uint8_t                 class_id[16],
-                              Pulp7zThreads                 threads,
-                              const Pulp7zInputCallbacks*   input,
-                              const uint32_t*               indices,
-                              uint32_t                      index_count,
-                              int32_t                       test_mode,
-                              const Pulp7zExtractCallbacks* callbacks,
-                              Pulp7zError*                  out_error);
+                              const Format7zInputCallbacks* input,
+                              const Format7zOpenCallbacks*  open_callbacks,
+                              Format7zBridgeError*          out_error);
 
-int32_t pulp7z_bridge_update(Pulp7zBridge*                bridge,
-                             const uint8_t                class_id[16],
-                             Pulp7zThreads                threads,
-                             const Pulp7zOutputCallbacks* output,
-                             const Pulp7zSourceCallbacks* source,
-                             const Pulp7zUpdateOptions*   options,
-                             Pulp7zError*                 out_error);
+int32_t format7z_bridge_copy_entry(Format7zBridge*                bridge,
+                                   const uint8_t                  class_id[16],
+                                   Format7zThreads                threads,
+                                   const Format7zInputCallbacks*  input,
+                                   const Format7zOpenCallbacks*   open_callbacks,
+                                   uint32_t                       index,
+                                   const Format7zOutputCallbacks* output,
+                                   Format7zBridgeError*           out_error);
+
+int32_t format7z_bridge_extract(Format7zBridge*                 bridge,
+                                const uint8_t                   class_id[16],
+                                Format7zThreads                 threads,
+                                const Format7zInputCallbacks*   input,
+                                const uint32_t*                 indices,
+                                uint32_t                        index_count,
+                                int32_t                         test_mode,
+                                const Format7zExtractCallbacks* callbacks,
+                                Format7zBridgeError*            out_error);
+
+int32_t format7z_bridge_update(Format7zBridge*                bridge,
+                               const uint8_t                  class_id[16],
+                               Format7zThreads                threads,
+                               const Format7zOutputCallbacks* output,
+                               const Format7zSourceCallbacks* source,
+                               const Format7zUpdateOptions*   options,
+                               Format7zBridgeError*           out_error);
 
 #ifdef __cplusplus
 }

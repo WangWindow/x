@@ -1,18 +1,39 @@
 [package]
 name = "format7z"
-version.workspace = true
-edition.workspace = true
-rust-version.workspace = true
-license.workspace = true
+version = "0.2.2"
+edition = "2024"
+rust-version = "1.100"
+license-file = "LICENSE"
 description = "Safe Rust bindings to the embedded 7-Zip Format7zF SDK"
+repository = "https://github.com/WangWindow/x"
+readme = "README.md"
+keywords = ["7zip", "7z", "archive", "compression", "zip"]
 build = "build.rs"
 links = "format7z"
 
+[profile.dev]
+incremental = true
+
+[profile.release]
+codegen-units = 1
+lto = "fat"
+opt-level = "z"
+panic = "abort"
+strip = true
+
 [dependencies]
-thiserror = { workspace = true }
+thiserror = "2.0"
 
 [build-dependencies]
-cc = { workspace = true }
+cc = "1.4"
 
-[lints]
-workspace = true
+[lints.rust]
+unsafe_code = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"
+
+[lints.rustdoc]
+broken_intra_doc_links = "deny"
+
+[lints.clippy]
+all = "warn"

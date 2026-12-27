@@ -10,7 +10,7 @@ use super::ffi;
 
 pub struct InputCallbacks<'a> {
     state: InputState<'a>,
-    raw: ffi::Pulp7zInputCallbacks,
+    raw: ffi::Format7zInputCallbacks,
 }
 
 pub struct InputState<'a> {
@@ -25,7 +25,7 @@ impl<'a> InputCallbacks<'a> {
                 reader,
                 error: None,
             },
-            raw: ffi::Pulp7zInputCallbacks {
+            raw: ffi::Format7zInputCallbacks {
                 user: std::ptr::null_mut(),
                 read: Some(input_read),
                 seek: Some(input_seek),
@@ -33,7 +33,7 @@ impl<'a> InputCallbacks<'a> {
         }
     }
 
-    pub fn raw(&mut self) -> &ffi::Pulp7zInputCallbacks {
+    pub fn raw(&mut self) -> &ffi::Format7zInputCallbacks {
         self.raw.user = (&mut self.state as *mut InputState<'a>).cast::<c_void>();
         &self.raw
     }
@@ -52,9 +52,9 @@ struct VolumeState {
 pub fn volume_callbacks(
     reader: Box<dyn ReadSeek>,
     error_sink: *mut Option<ArchiveError>,
-) -> ffi::Pulp7zVolumeCallbacks {
+) -> ffi::Format7zVolumeCallbacks {
     let state = Box::new(VolumeState { reader, error_sink });
-    ffi::Pulp7zVolumeCallbacks {
+    ffi::Format7zVolumeCallbacks {
         user: Box::into_raw(state).cast(),
         read: Some(volume_read),
         seek: Some(volume_seek),
@@ -64,7 +64,7 @@ pub fn volume_callbacks(
 
 pub struct OutputCallbacks<'a> {
     state: OutputState<'a>,
-    raw: ffi::Pulp7zOutputCallbacks,
+    raw: ffi::Format7zOutputCallbacks,
 }
 
 pub struct OutputState<'a> {
@@ -81,7 +81,7 @@ impl<'a> OutputCallbacks<'a> {
                 error: None,
                 bytes: 0,
             },
-            raw: ffi::Pulp7zOutputCallbacks {
+            raw: ffi::Format7zOutputCallbacks {
                 user: std::ptr::null_mut(),
                 write: Some(output_write),
                 seek: Some(output_seek),
@@ -89,7 +89,7 @@ impl<'a> OutputCallbacks<'a> {
         }
     }
 
-    pub fn raw(&mut self) -> &ffi::Pulp7zOutputCallbacks {
+    pub fn raw(&mut self) -> &ffi::Format7zOutputCallbacks {
         self.raw.user = (&mut self.state as *mut OutputState<'a>).cast::<c_void>();
         &self.raw
     }
@@ -139,14 +139,14 @@ unsafe fn input_read_inner(
     }
     unsafe { *processed = 0 };
     if size == 0 {
-        return ffi::PULP7Z_OK;
+        return ffi::FORMAT7Z_OK;
     }
     let state = unsafe { &mut *user.cast::<InputState<'static>>() };
     let buffer = unsafe { std::slice::from_raw_parts_mut(data, size as usize) };
     match state.reader.read(buffer) {
         Ok(count) if count <= size as usize => {
             unsafe { *processed = count as u32 };
-            ffi::PULP7Z_OK
+            ffi::FORMAT7Z_OK
         }
         Ok(_) => unsafe {
             fail_input(
@@ -206,7 +206,7 @@ unsafe fn input_seek_inner(user: *mut c_void, offset: i64, origin: u32, position
             if !position.is_null() {
                 unsafe { *position = value };
             }
-            ffi::PULP7Z_OK
+            ffi::FORMAT7Z_OK
         }
         Err(error) => unsafe { fail_input(user, ArchiveError::Io(error)) },
     }
@@ -248,14 +248,14 @@ unsafe fn volume_read_inner(
     }
     unsafe { *processed = 0 };
     if size == 0 {
-        return ffi::PULP7Z_OK;
+        return ffi::FORMAT7Z_OK;
     }
     let state = unsafe { &mut *user.cast::<VolumeState>() };
     let buffer = unsafe { std::slice::from_raw_parts_mut(data, size as usize) };
     match state.reader.read(buffer) {
         Ok(count) if count <= size as usize => {
             unsafe { *processed = count as u32 };
-            ffi::PULP7Z_OK
+            ffi::FORMAT7Z_OK
         }
         Ok(_) => unsafe {
             fail_volume(
@@ -320,7 +320,7 @@ unsafe fn volume_seek_inner(
             if !position.is_null() {
                 unsafe { *position = value };
             }
-            ffi::PULP7Z_OK
+            ffi::FORMAT7Z_OK
         }
         Err(error) => unsafe { fail_volume(user, ArchiveError::Io(error)) },
     }
@@ -405,7 +405,7 @@ unsafe fn output_seek_inner(
             if !position.is_null() {
                 unsafe { *position = value };
             }
-            ffi::PULP7Z_OK
+            ffi::FORMAT7Z_OK
         }
         Err(error) => unsafe { fail_output(user, ArchiveError::Io(error)) },
     }
@@ -427,7 +427,7 @@ unsafe fn output_write_inner(
     }
     unsafe { *processed = 0 };
     if size == 0 {
-        return ffi::PULP7Z_OK;
+        return ffi::FORMAT7Z_OK;
     }
     let state = unsafe { &mut *user.cast::<OutputState<'static>>() };
     let buffer = unsafe { std::slice::from_raw_parts(data, size as usize) };
@@ -443,7 +443,7 @@ unsafe fn output_write_inner(
             }
             unsafe { *processed = count as u32 };
             state.bytes = state.bytes.saturating_add(count as u64);
-            ffi::PULP7Z_OK
+            ffi::FORMAT7Z_OK
         }
         Err(error) => unsafe { fail_output(user, ArchiveError::Io(error)) },
     }
@@ -456,7 +456,7 @@ unsafe fn fail_input(user: *mut c_void, error: ArchiveError) -> i32 {
             state.error = Some(error);
         }
     }
-    ffi::PULP7Z_CALLBACK_ERROR
+    ffi::FORMAT7Z_CALLBACK_ERROR
 }
 
 unsafe fn fail_output(user: *mut c_void, error: ArchiveError) -> i32 {
@@ -466,7 +466,7 @@ unsafe fn fail_output(user: *mut c_void, error: ArchiveError) -> i32 {
             state.error = Some(error);
         }
     }
-    ffi::PULP7Z_CALLBACK_ERROR
+    ffi::FORMAT7Z_CALLBACK_ERROR
 }
 
 unsafe fn fail_volume(user: *mut c_void, error: ArchiveError) -> i32 {
@@ -479,7 +479,7 @@ unsafe fn fail_volume(user: *mut c_void, error: ArchiveError) -> i32 {
             }
         }
     }
-    ffi::PULP7Z_CALLBACK_ERROR
+    ffi::FORMAT7Z_CALLBACK_ERROR
 }
 
 #[cfg(test)]

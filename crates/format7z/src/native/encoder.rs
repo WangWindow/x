@@ -137,7 +137,7 @@ fn run_update(
         .map(|value| i32::try_from(value).unwrap_or(i32::MAX))
         .unwrap_or(-1);
     let solid = options.solid.map(i32::from).unwrap_or(-1);
-    let native_options = ffi::Pulp7zUpdateOptions {
+    let native_options = ffi::Format7zUpdateOptions {
         method: if method.is_empty() {
             std::ptr::null()
         } else {
@@ -152,14 +152,14 @@ fn run_update(
         operation,
         total_bytes: Some(total_bytes),
     });
-    let mut native_error = ffi::Pulp7zError::default();
+    let mut native_error = ffi::Format7zBridgeError::default();
     let status = {
         let runtime = engine
             .runtime
             .lock()
             .map_err(|_| ArchiveError::Internal("native provider mutex is poisoned".to_owned()))?;
         unsafe {
-            ffi::pulp7z_bridge_update(
+            ffi::format7z_bridge_update(
                 runtime.bridge(),
                 class_id.as_ptr(),
                 super::codec_threads(descriptor, context),
@@ -177,7 +177,7 @@ fn run_update(
         return Err(error);
     }
     let mut report = source_result?;
-    if status != ffi::PULP7Z_OK {
+    if status != ffi::FORMAT7Z_OK {
         return Err(loader::native_status_error(
             status,
             &native_error,

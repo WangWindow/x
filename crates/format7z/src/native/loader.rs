@@ -8,11 +8,11 @@ use super::error::Format7zError;
 use super::ffi;
 
 pub struct NativeRuntime {
-    bridge: NonNull<ffi::Pulp7zBridge>,
+    bridge: NonNull<ffi::Format7zBridge>,
 }
 
 impl NativeRuntime {
-    pub fn bridge(&self) -> *mut ffi::Pulp7zBridge {
+    pub fn bridge(&self) -> *mut ffi::Format7zBridge {
         self.bridge.as_ptr()
     }
 }
@@ -20,7 +20,7 @@ impl NativeRuntime {
 impl Drop for NativeRuntime {
     fn drop(&mut self) {
         unsafe {
-            ffi::pulp7z_bridge_destroy(self.bridge.as_ptr());
+            ffi::format7z_bridge_destroy(self.bridge.as_ptr());
         }
     }
 }
@@ -33,9 +33,9 @@ unsafe impl Sync for NativeRuntime {}
 
 pub fn open() -> Result<NativeRuntime, Format7zError> {
     let mut bridge = std::ptr::null_mut();
-    let mut error = ffi::Pulp7zError::default();
+    let mut error = ffi::Format7zBridgeError::default();
     let status = unsafe {
-        ffi::pulp7z_bridge_create(
+        ffi::format7z_bridge_create(
             ffi::CreateObject,
             ffi::GetNumberOfFormats,
             ffi::GetHandlerProperty,
@@ -46,23 +46,23 @@ pub fn open() -> Result<NativeRuntime, Format7zError> {
             &mut error,
         )
     };
-    if status != ffi::PULP7Z_OK || bridge.is_null() {
+    if status != ffi::FORMAT7Z_OK || bridge.is_null() {
         return Err(bridge_error(status, &error));
     }
     let bridge = NonNull::new(bridge).ok_or_else(|| Format7zError::Bridge {
-        status: ffi::PULP7Z_NATIVE_ERROR,
+        status: ffi::FORMAT7Z_NATIVE_ERROR,
         message: "bridge returned a null handle".to_owned(),
     })?;
     Ok(NativeRuntime { bridge })
 }
 
-fn bridge_error(status: i32, error: &ffi::Pulp7zError) -> Format7zError {
+fn bridge_error(status: i32, error: &ffi::Format7zBridgeError) -> Format7zError {
     let message =
         error_message(error).unwrap_or_else(|| "native bridge initialization failed".to_owned());
     Format7zError::Bridge { status, message }
 }
 
-fn error_message(error: &ffi::Pulp7zError) -> Option<String> {
+fn error_message(error: &ffi::Format7zBridgeError) -> Option<String> {
     let length = error
         .message
         .iter()
@@ -83,7 +83,11 @@ fn error_message(error: &ffi::Pulp7zError) -> Option<String> {
     }
 }
 
-pub fn native_status_error(status: i32, error: &ffi::Pulp7zError, fallback: &str) -> ArchiveError {
+pub fn native_status_error(
+    status: i32,
+    error: &ffi::Format7zBridgeError,
+    fallback: &str,
+) -> ArchiveError {
     ArchiveError::native(
         status,
         error_message(error).unwrap_or_else(|| fallback.to_owned()),

@@ -51,19 +51,19 @@ impl<'a> CallbackCommon<'a> {
         if self.error.is_none() {
             self.error = Some(error);
         }
-        ffi::PULP7Z_CALLBACK_ERROR
+        ffi::FORMAT7Z_CALLBACK_ERROR
     }
 
     fn check_cancelled(&mut self) -> i32 {
         match self.context.check_cancelled() {
-            Ok(()) => ffi::PULP7Z_OK,
+            Ok(()) => ffi::FORMAT7Z_OK,
             Err(error) => self.fail(error),
         }
     }
 
     fn progress(&mut self, total: u64, completed: u64) -> i32 {
         let status = self.check_cancelled();
-        if status != ffi::PULP7Z_OK {
+        if status != ffi::FORMAT7Z_OK {
             return status;
         }
         let now = Instant::now();
@@ -89,7 +89,7 @@ impl<'a> CallbackCommon<'a> {
             self.progress_processed = processed;
             self.last_progress_at = Some(now);
         }
-        ffi::PULP7Z_OK
+        ffi::FORMAT7Z_OK
     }
 
     fn finish(self) -> Result<OperationReport, ArchiveError> {
@@ -148,8 +148,8 @@ impl<'a> ListState<'a> {
         }
     }
 
-    pub fn open_callbacks(&mut self) -> ffi::Pulp7zOpenCallbacks {
-        ffi::Pulp7zOpenCallbacks {
+    pub fn open_callbacks(&mut self) -> ffi::Format7zOpenCallbacks {
+        ffi::Format7zOpenCallbacks {
             user: (self as *mut Self).cast::<c_void>(),
             progress: Some(list_progress),
             password: Some(list_password),
@@ -165,8 +165,8 @@ impl<'a> ListState<'a> {
         }
     }
 
-    pub fn volume_only_callbacks(&mut self) -> ffi::Pulp7zOpenCallbacks {
-        ffi::Pulp7zOpenCallbacks {
+    pub fn volume_only_callbacks(&mut self) -> ffi::Format7zOpenCallbacks {
+        ffi::Format7zOpenCallbacks {
             user: (self as *mut Self).cast::<c_void>(),
             progress: None,
             password: None,
@@ -223,8 +223,8 @@ impl<'a> ExtractState<'a> {
         }
     }
 
-    pub fn callbacks(&mut self) -> ffi::Pulp7zExtractCallbacks {
-        ffi::Pulp7zExtractCallbacks {
+    pub fn callbacks(&mut self) -> ffi::Format7zExtractCallbacks {
+        ffi::Format7zExtractCallbacks {
             user: (self as *mut Self).cast::<c_void>(),
             progress: Some(extract_progress),
             password: Some(extract_password),
@@ -283,8 +283,8 @@ impl<'a> SourceState<'a> {
         }
     }
 
-    pub fn callbacks(&mut self) -> ffi::Pulp7zSourceCallbacks {
-        ffi::Pulp7zSourceCallbacks {
+    pub fn callbacks(&mut self) -> ffi::Format7zSourceCallbacks {
+        ffi::Format7zSourceCallbacks {
             user: (self as *mut Self).cast::<c_void>(),
             count: self.entries.len() as u32,
             entry: Some(source_entry),
@@ -299,7 +299,7 @@ impl<'a> SourceState<'a> {
     }
 }
 
-pub fn entry_from_native(info: &ffi::Pulp7zEntryInfo) -> Result<ArchiveEntry, ArchiveError> {
+pub fn entry_from_native(info: &ffi::Format7zEntryInfo) -> Result<ArchiveEntry, ArchiveError> {
     let path = native_text(info.path, info.path_len);
     let name = EntryName::parse(path)?;
     let link_target = if info.link_target.is_null() || info.link_target_len == 0 {
@@ -346,7 +346,7 @@ pub fn entry_from_native(info: &ffi::Pulp7zEntryInfo) -> Result<ArchiveEntry, Ar
 pub fn fill_source_info(
     entry: &ArchiveEntry,
     index: u32,
-    output: &mut ffi::Pulp7zEntryInfo,
+    output: &mut ffi::Format7zEntryInfo,
 ) -> Result<(), ArchiveError> {
     if matches!(
         entry.kind,
@@ -384,7 +384,7 @@ pub fn fill_source_info(
     Ok(())
 }
 
-unsafe extern "C" fn list_entry(user: *mut c_void, info: *const ffi::Pulp7zEntryInfo) -> i32 {
+unsafe extern "C" fn list_entry(user: *mut c_void, info: *const ffi::Format7zEntryInfo) -> i32 {
     callback_status(
         catch_unwind(AssertUnwindSafe(|| unsafe { list_entry_inner(user, info) })),
         user,
@@ -392,9 +392,9 @@ unsafe extern "C" fn list_entry(user: *mut c_void, info: *const ffi::Pulp7zEntry
     )
 }
 
-unsafe fn list_entry_inner(user: *mut c_void, info: *const ffi::Pulp7zEntryInfo) -> i32 {
+unsafe fn list_entry_inner(user: *mut c_void, info: *const ffi::Format7zEntryInfo) -> i32 {
     let Some(state) = (unsafe { user.cast::<ListState<'static>>().as_mut() }) else {
-        return ffi::PULP7Z_INVALID_ARGUMENT;
+        return ffi::FORMAT7Z_INVALID_ARGUMENT;
     };
     let Some(info) = (unsafe { info.as_ref() }) else {
         return state
@@ -421,7 +421,7 @@ unsafe fn list_entry_inner(user: *mut c_void, info: *const ffi::Pulp7zEntryInfo)
         Ok(()) => {
             state.common.report.entries_completed =
                 state.common.report.entries_completed.saturating_add(1);
-            ffi::PULP7Z_OK
+            ffi::FORMAT7Z_OK
         }
         Err(error) => state.common.fail(error),
     }
@@ -429,7 +429,7 @@ unsafe fn list_entry_inner(user: *mut c_void, info: *const ffi::Pulp7zEntryInfo)
 
 unsafe extern "C" fn extract_begin(
     user: *mut c_void,
-    info: *const ffi::Pulp7zEntryInfo,
+    info: *const ffi::Format7zEntryInfo,
     ask_mode: u32,
     decision: *mut u32,
 ) -> i32 {
@@ -444,12 +444,12 @@ unsafe extern "C" fn extract_begin(
 
 unsafe fn extract_begin_inner(
     user: *mut c_void,
-    info: *const ffi::Pulp7zEntryInfo,
+    info: *const ffi::Format7zEntryInfo,
     ask_mode: u32,
     decision: *mut u32,
 ) -> i32 {
     let Some(state) = (unsafe { user.cast::<ExtractState<'static>>().as_mut() }) else {
-        return ffi::PULP7Z_INVALID_ARGUMENT;
+        return ffi::FORMAT7Z_INVALID_ARGUMENT;
     };
     if decision.is_null() {
         return state.common.fail(ArchiveError::invalid_input(
@@ -523,7 +523,7 @@ unsafe fn extract_begin_inner(
                 unsafe { *decision = 1 };
                 state.decision = 1;
                 state.current = Some(entry);
-                return ffi::PULP7Z_OK;
+                return ffi::FORMAT7Z_OK;
             }
             // The native API keeps the output stream between GetStream and
             // SetOperationResult. The core writer may borrow the sink, so the
@@ -534,7 +534,7 @@ unsafe fn extract_begin_inner(
     }
     state.decision = unsafe { *decision };
     state.current = Some(entry);
-    ffi::PULP7Z_OK
+    ffi::FORMAT7Z_OK
 }
 
 unsafe extern "C" fn extract_write(
@@ -559,7 +559,7 @@ unsafe fn extract_write_inner(
     processed: *mut u32,
 ) -> i32 {
     let Some(state) = (unsafe { user.cast::<ExtractState<'static>>().as_mut() }) else {
-        return ffi::PULP7Z_INVALID_ARGUMENT;
+        return ffi::FORMAT7Z_INVALID_ARGUMENT;
     };
     if processed.is_null() || (data.is_null() && size != 0) {
         return state
@@ -568,7 +568,7 @@ unsafe fn extract_write_inner(
     }
     unsafe { *processed = 0 };
     if size == 0 {
-        return ffi::PULP7Z_OK;
+        return ffi::FORMAT7Z_OK;
     }
     let Some(entry) = state.current.as_ref() else {
         return state.common.fail(ArchiveError::Internal(
@@ -647,7 +647,7 @@ unsafe fn extract_write_inner(
 
 unsafe extern "C" fn extract_finish(
     user: *mut c_void,
-    info: *const ffi::Pulp7zEntryInfo,
+    info: *const ffi::Format7zEntryInfo,
     operation_result: i32,
     bytes: u64,
 ) -> i32 {
@@ -662,12 +662,12 @@ unsafe extern "C" fn extract_finish(
 
 unsafe fn extract_finish_inner(
     user: *mut c_void,
-    info: *const ffi::Pulp7zEntryInfo,
+    info: *const ffi::Format7zEntryInfo,
     operation_result: i32,
     bytes: u64,
 ) -> i32 {
     let Some(state) = (unsafe { user.cast::<ExtractState<'static>>().as_mut() }) else {
-        return ffi::PULP7Z_INVALID_ARGUMENT;
+        return ffi::FORMAT7Z_INVALID_ARGUMENT;
     };
     let Some(entry) = state.current.take() else {
         return state.common.fail(ArchiveError::Internal(
@@ -695,7 +695,7 @@ unsafe fn extract_finish_inner(
     }
     let _ = info;
     state.common.report.entries_completed = state.common.report.entries_completed.saturating_add(1);
-    ffi::PULP7Z_OK
+    ffi::FORMAT7Z_OK
 }
 
 unsafe extern "C" fn list_progress(
@@ -707,7 +707,7 @@ unsafe extern "C" fn list_progress(
     callback_status(
         catch_unwind(AssertUnwindSafe(|| unsafe {
             let Some(state) = user.cast::<ListState<'static>>().as_mut() else {
-                return ffi::PULP7Z_INVALID_ARGUMENT;
+                return ffi::FORMAT7Z_INVALID_ARGUMENT;
             };
             state.common.progress(total, completed)
         })),
@@ -725,7 +725,7 @@ unsafe extern "C" fn extract_progress(
     callback_status(
         catch_unwind(AssertUnwindSafe(|| unsafe {
             let Some(state) = user.cast::<ExtractState<'static>>().as_mut() else {
-                return ffi::PULP7Z_INVALID_ARGUMENT;
+                return ffi::FORMAT7Z_INVALID_ARGUMENT;
             };
             // Extraction counts successful sink writes. Native stream counters
             // can include opening the archive or restart at each solid block.
@@ -744,12 +744,12 @@ unsafe extern "C" fn list_volume(
     user: *mut c_void,
     name: *const std::ffi::c_char,
     name_len: u32,
-    callbacks: *mut ffi::Pulp7zVolumeCallbacks,
+    callbacks: *mut ffi::Format7zVolumeCallbacks,
 ) -> i32 {
     callback_status(
         catch_unwind(AssertUnwindSafe(|| unsafe {
             let Some(state) = user.cast::<ListState<'static>>().as_mut() else {
-                return ffi::PULP7Z_INVALID_ARGUMENT;
+                return ffi::FORMAT7Z_INVALID_ARGUMENT;
             };
             open_volume_inner(&mut state.common, name, name_len, callbacks)
         })),
@@ -762,12 +762,12 @@ unsafe extern "C" fn extract_volume(
     user: *mut c_void,
     name: *const std::ffi::c_char,
     name_len: u32,
-    callbacks: *mut ffi::Pulp7zVolumeCallbacks,
+    callbacks: *mut ffi::Format7zVolumeCallbacks,
 ) -> i32 {
     callback_status(
         catch_unwind(AssertUnwindSafe(|| unsafe {
             let Some(state) = user.cast::<ExtractState<'static>>().as_mut() else {
-                return ffi::PULP7Z_INVALID_ARGUMENT;
+                return ffi::FORMAT7Z_INVALID_ARGUMENT;
             };
             open_volume_inner(&mut state.common, name, name_len, callbacks)
         })),
@@ -780,7 +780,7 @@ unsafe fn open_volume_inner(
     common: &mut CallbackCommon<'_>,
     name: *const std::ffi::c_char,
     name_len: u32,
-    callbacks: *mut ffi::Pulp7zVolumeCallbacks,
+    callbacks: *mut ffi::Format7zVolumeCallbacks,
 ) -> i32 {
     if callbacks.is_null() || (name.is_null() && name_len != 0) {
         return common.fail(ArchiveError::invalid_input(
@@ -796,9 +796,9 @@ unsafe fn open_volume_inner(
                     &mut common.error as *mut Option<ArchiveError>,
                 );
             }
-            ffi::PULP7Z_OK
+            ffi::FORMAT7Z_OK
         }
-        Err(ArchiveError::VolumeNotFound(_)) => ffi::PULP7Z_STREAM_UNAVAILABLE,
+        Err(ArchiveError::VolumeNotFound(_)) => ffi::FORMAT7Z_STREAM_UNAVAILABLE,
         Err(error) => common.fail(error),
     }
 }
@@ -814,7 +814,7 @@ unsafe extern "C" fn list_password(
     callback_status(
         catch_unwind(AssertUnwindSafe(|| unsafe {
             let Some(state) = user.cast::<ListState<'static>>().as_mut() else {
-                return ffi::PULP7Z_INVALID_ARGUMENT;
+                return ffi::FORMAT7Z_INVALID_ARGUMENT;
             };
             password_inner(
                 &mut state.common,
@@ -842,7 +842,7 @@ unsafe extern "C" fn extract_password(
     callback_status(
         catch_unwind(AssertUnwindSafe(|| unsafe {
             let Some(state) = user.cast::<ExtractState<'static>>().as_mut() else {
-                return ffi::PULP7Z_INVALID_ARGUMENT;
+                return ffi::FORMAT7Z_INVALID_ARGUMENT;
             };
             password_inner(
                 &mut state.common,
@@ -862,7 +862,7 @@ unsafe extern "C" fn extract_password(
 unsafe extern "C" fn source_entry(
     user: *mut c_void,
     index: u32,
-    output: *mut ffi::Pulp7zEntryInfo,
+    output: *mut ffi::Format7zEntryInfo,
 ) -> i32 {
     callback_status(
         catch_unwind(AssertUnwindSafe(|| unsafe {
@@ -876,14 +876,14 @@ unsafe extern "C" fn source_entry(
 unsafe fn source_entry_inner(
     user: *mut c_void,
     index: u32,
-    output: *mut ffi::Pulp7zEntryInfo,
+    output: *mut ffi::Format7zEntryInfo,
 ) -> i32 {
     let _source_guard = match SOURCE_CALLBACK_LOCK.lock() {
         Ok(guard) => guard,
-        Err(_) => return ffi::PULP7Z_CALLBACK_ERROR,
+        Err(_) => return ffi::FORMAT7Z_CALLBACK_ERROR,
     };
     let Some(state) = (unsafe { user.cast::<SourceState<'static>>().as_mut() }) else {
-        return ffi::PULP7Z_INVALID_ARGUMENT;
+        return ffi::FORMAT7Z_INVALID_ARGUMENT;
     };
     let Some(output) = (unsafe { output.as_mut() }) else {
         return state
@@ -895,14 +895,14 @@ unsafe fn source_entry_inner(
             "native source index is out of range",
         ));
     };
-    *output = ffi::Pulp7zEntryInfo {
+    *output = ffi::Format7zEntryInfo {
         index,
-        ..ffi::Pulp7zEntryInfo::default()
+        ..ffi::Format7zEntryInfo::default()
     };
     if let Err(error) = fill_source_info(entry, index, output) {
         return state.common.fail(error);
     }
-    ffi::PULP7Z_OK
+    ffi::FORMAT7Z_OK
 }
 
 unsafe extern "C" fn source_read(
@@ -930,10 +930,10 @@ unsafe fn source_read_inner(
 ) -> i32 {
     let _source_guard = match SOURCE_CALLBACK_LOCK.lock() {
         Ok(guard) => guard,
-        Err(_) => return ffi::PULP7Z_CALLBACK_ERROR,
+        Err(_) => return ffi::FORMAT7Z_CALLBACK_ERROR,
     };
     let Some(state) = (unsafe { user.cast::<SourceState<'static>>().as_mut() }) else {
-        return ffi::PULP7Z_INVALID_ARGUMENT;
+        return ffi::FORMAT7Z_INVALID_ARGUMENT;
     };
     if processed.is_null() || (data.is_null() && size != 0) {
         return state
@@ -947,12 +947,12 @@ unsafe fn source_read_inner(
         ));
     };
     if size == 0 {
-        return ffi::PULP7Z_OK;
+        return ffi::FORMAT7Z_OK;
     }
     if let Some(reader) = state.readers.get(&index)
         && reader.finished
     {
-        return ffi::PULP7Z_OK;
+        return ffi::FORMAT7Z_OK;
     }
     if !state.readers.contains_key(&index) {
         let source = unsafe { &mut *state.source };
@@ -1052,10 +1052,10 @@ unsafe extern "C" fn source_progress(
         catch_unwind(AssertUnwindSafe(|| unsafe {
             let _source_guard = match SOURCE_CALLBACK_LOCK.lock() {
                 Ok(guard) => guard,
-                Err(_) => return ffi::PULP7Z_CALLBACK_ERROR,
+                Err(_) => return ffi::FORMAT7Z_CALLBACK_ERROR,
             };
             let Some(state) = user.cast::<SourceState<'static>>().as_mut() else {
-                return ffi::PULP7Z_INVALID_ARGUMENT;
+                return ffi::FORMAT7Z_INVALID_ARGUMENT;
             };
             // The source readers already count bytes across all encoder threads.
             state.common.check_cancelled()
@@ -1077,10 +1077,10 @@ unsafe extern "C" fn source_password(
         catch_unwind(AssertUnwindSafe(|| unsafe {
             let _source_guard = match SOURCE_CALLBACK_LOCK.lock() {
                 Ok(guard) => guard,
-                Err(_) => return ffi::PULP7Z_CALLBACK_ERROR,
+                Err(_) => return ffi::FORMAT7Z_CALLBACK_ERROR,
             };
             let Some(state) = user.cast::<SourceState<'static>>().as_mut() else {
-                return ffi::PULP7Z_INVALID_ARGUMENT;
+                return ffi::FORMAT7Z_INVALID_ARGUMENT;
             };
             if let Some(secret) = state.fixed_password.as_ref() {
                 write_password(&mut state.common, secret, password, capacity, length)
@@ -1134,7 +1134,7 @@ unsafe fn password_inner(
             if decline_is_error && common.error.is_none() {
                 common.error = Some(ArchiveError::PasswordRequired);
             }
-            return ffi::PULP7Z_PASSWORD_DECLINED;
+            return ffi::FORMAT7Z_PASSWORD_DECLINED;
         }
         Err(error) => return common.fail(error),
     };
@@ -1163,7 +1163,7 @@ unsafe fn write_password(
         }
         *length = secret.as_bytes().len() as u32;
     }
-    ffi::PULP7Z_OK
+    ffi::FORMAT7Z_OK
 }
 
 #[derive(Clone, Copy)]
@@ -1196,7 +1196,7 @@ fn callback_status(
                     .as_mut()
                     .map(|state| state.common.fail(error)),
             }
-            .unwrap_or(ffi::PULP7Z_CALLBACK_ERROR)
+            .unwrap_or(ffi::FORMAT7Z_CALLBACK_ERROR)
         },
     }
 }
@@ -1248,7 +1248,7 @@ unsafe fn extend_reader_lifetime<'a>(reader: Box<dyn Read + '_>) -> Box<dyn Read
     unsafe { std::mem::transmute(reader) }
 }
 
-impl Default for ffi::Pulp7zEntryInfo {
+impl Default for ffi::Format7zEntryInfo {
     fn default() -> Self {
         Self {
             index: 0,
@@ -1344,17 +1344,20 @@ mod tests {
             SourceState::new(&mut source, entries, &context, OperationKind::Create, None);
 
         let mut first = [0; 4];
-        assert_eq!(read_chunk(&mut state, 0, &mut first), (ffi::PULP7Z_OK, 4));
+        assert_eq!(read_chunk(&mut state, 0, &mut first), (ffi::FORMAT7Z_OK, 4));
         assert_eq!(&first, b"0123");
 
         let mut second = [0; 4];
-        assert_eq!(read_chunk(&mut state, 1, &mut second), (ffi::PULP7Z_OK, 4));
+        assert_eq!(
+            read_chunk(&mut state, 1, &mut second),
+            (ffi::FORMAT7Z_OK, 4)
+        );
         assert_eq!(&second, b"abcd");
 
         let mut continued = [0; 4];
         assert_eq!(
             read_chunk(&mut state, 0, &mut continued),
-            (ffi::PULP7Z_OK, 4)
+            (ffi::FORMAT7Z_OK, 4)
         );
         assert_eq!(
             &continued, b"4567",
@@ -1362,16 +1365,16 @@ mod tests {
         );
 
         let mut rest = [0; 4];
-        assert_eq!(read_chunk(&mut state, 0, &mut rest), (ffi::PULP7Z_OK, 4));
+        assert_eq!(read_chunk(&mut state, 0, &mut rest), (ffi::FORMAT7Z_OK, 4));
         assert_eq!(&rest, b"89ab");
         let mut last = [0; 4];
-        assert_eq!(read_chunk(&mut state, 0, &mut last), (ffi::PULP7Z_OK, 4));
+        assert_eq!(read_chunk(&mut state, 0, &mut last), (ffi::FORMAT7Z_OK, 4));
         assert_eq!(&last, b"cdef");
 
         let mut done = [0; 4];
         assert_eq!(
             read_chunk(&mut state, 0, &mut done),
-            (ffi::PULP7Z_OK, 0),
+            (ffi::FORMAT7Z_OK, 0),
             "a finished entry must stay at EOF"
         );
     }
@@ -1392,21 +1395,24 @@ mod tests {
         });
         let mut common = CallbackCommon::new(&context, OperationKind::Extract);
 
-        assert_eq!(common.progress(2 * 1024 * 1024, 0), ffi::PULP7Z_OK);
+        assert_eq!(common.progress(2 * 1024 * 1024, 0), ffi::FORMAT7Z_OK);
         common.last_progress_at = Some(std::time::Instant::now());
-        assert_eq!(common.progress(2 * 1024 * 1024, 512 * 1024), ffi::PULP7Z_OK);
+        assert_eq!(
+            common.progress(2 * 1024 * 1024, 512 * 1024),
+            ffi::FORMAT7Z_OK
+        );
         assert_eq!(
             common.progress(2 * 1024 * 1024, 1024 * 1024),
-            ffi::PULP7Z_OK
+            ffi::FORMAT7Z_OK
         );
         common.last_progress_at = Some(std::time::Instant::now());
         assert_eq!(
             common.progress(2 * 1024 * 1024, 1536 * 1024),
-            ffi::PULP7Z_OK
+            ffi::FORMAT7Z_OK
         );
         assert_eq!(
             common.progress(2 * 1024 * 1024, 2 * 1024 * 1024),
-            ffi::PULP7Z_OK
+            ffi::FORMAT7Z_OK
         );
 
         let events = events.lock().expect("progress mutex");
@@ -1438,7 +1444,7 @@ mod tests {
 
         assert_eq!(
             common.progress(10 * 1024 * 1024, 1),
-            ffi::PULP7Z_CALLBACK_ERROR
+            ffi::FORMAT7Z_CALLBACK_ERROR
         );
         assert!(common.error.is_some());
     }
